@@ -1,0 +1,272 @@
+rules_version = '2';
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  Reglas de Firestore — Quimisol
+//
+//  ⚠️ ARCHIVO DE REFERENCIA: NO está enlazado en firebase.json, así que
+//  `firebase deploy` NO lo sube. Las reglas activas son las de la consola.
+//  Para usarlo: probar en el emulador / Rules Playground y luego agregar
+//  "firestore": { "rules": "firestore.rules" } a firebase.json.
+//
+//  Roles (campo `role` en usuarios/{uid}):
+//    superadmin · admin · repartidor · cliente · cliente_mayorista
+//
+//  Las Cloud Functions (Admin SDK) ignoran estas reglas: crear pedidos,
+//  descontar stock, notificaciones, etc. siguen funcionando igual.
+// ─────────────────────────────────────────────────────────────────────────────
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ───────────── Helpers ─────────────
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function role() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.get('role', 'cliente');
+    }
+
+    function isSuperAdmin() {
+      return signedIn() && role() == 'superadmin';
+    }
+
+    // admin o superadmin
+    function isStaff() {
+      return signedIn() && role() in ['admin', 'superadmin'];
+    }
+
+    function isRepartidor() {
+      return signedIn() && role() == 'repartidor';
+    }
+
+    // Solo cambian los campos indicados.
+    function onlyChanges(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    // ───────────── Usuarios ─────────────
+
+    match /usuarios/{uid} {
+      // Otros usuarios leen nombre/foto (reseñas, repartidor, cliente del pedido).
+      allow read: if signedIn();
+
+      // Registro: el propio usuario, solo como cliente.
+      allow create: if isSelf(uid)
+        && request.resource.data.get('role', 'cliente') == 'cliente';
+
+      // El propio usuario edita su perfil, pero no su rol ni su baneo.
+      allow update: if isSelf(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role', 'baneado', 'baneado_motivo', 'baneado_at',
+          'baneado_por_uid', 'baneado_por_nombre']);
+
+      // Admin: gestiona usuarios que no son staff y no puede dar rol admin/superadmin.
+      allow update: if isStaff() && !isSuperAdmin()
+        && !(resource.data.get('role', 'cliente') in ['admin', 'superadmin'])
+        && !(request.resource.data.get('role', 'cliente') in ['admin', 'superadmin']);
+
+      // Superadmin: todo.
+      allow update, delete: if isSuperAdmin();
+
+      // Datos privados del usuario.
+      match /carrito/{itemId} {
+        allow read, write: if isSelf(uid);
+      }
+      match /wishlist/{itemId} {
+        allow read, write: if isSelf(uid);
+      }
+      match /ubicaciones/{ubicacionId} {
+        allow read, write: if isSelf(uid);
+        allow read: if isStaff() || isRepartidor();
+      }
+      // Las crea el backend; el usuario solo las lee, marca como leídas o borra.
+      match /notificaciones/{notifId} {
+        allow read, delete: if isSelf(uid);
+        allow update: if isSelf(uid) && onlyChanges(['read']);
+        allow create: if isStaff();
+      }
+      // Copia del pedido en el perfil del cliente.
+      match /pedidos/{pedidoId} {
+        allow read: if isSelf(uid) || isStaff();
+        allow update: if isSelf(uid)
+          && onlyChanges(['estado', 'canceladoAt', 'updatedAt', 'comprobante_url',
+                          'comprobante_nombre', 'estado_pago', 'motivo_rechazo_pago',
+                          'fecha_limite_pago']);
+        allow write: if isStaff();
+      }
+    }
+
+    // Correos baneados: los escriben solo las Cloud Functions de baneo.
+    match /baneados/{email} {
+      allow read: if isStaff();
+    }
+
+    // Colecciones espejo por rol (las mantiene el panel de usuarios).
+    match /superadmins/{uid} {
+      allow read: if isStaff();
+      allow write: if isSuperAdmin();
+    }
+    match /admins/{uid} {
+      allow read: if isStaff();
+      allow write: if isSuperAdmin();
+    }
+    match /clientes/{uid} {
+      allow read, write: if isStaff();
+    }
+    match /clientes_mayoristas/{uid} {
+      allow read, write: if isStaff();
+    }
+    match /repartidores/{uid} {
+      allow read: if isStaff() || isSelf(uid);
+      allow write: if isStaff();
+    }
+
+    // ───────────── Almacenes ─────────────
+    // Todos leen (carrito, filtros); admin solo consulta; superadmin gestiona.
+
+    match /almacenes/{almacenId} {
+      allow read: if signedIn();
+      allow write: if isSuperAdmin();
+    }
+
+    // ───────────── Catálogo ─────────────
+
+    match /productos/{productoId} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+
+      // Reseña del cliente sobre el producto.
+      match /reviews/{reviewId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && request.resource.data.clienteUid == request.auth.uid
+          && request.resource.data.rating is int
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 5;
+        allow update, delete: if isStaff();
+      }
+    }
+
+    match /categorias/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+    match /unidades/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+    match /banners/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+    match /descuentos/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+    match /laboratorios/{id} {
+      allow read: if signedIn();
+      allow write: if isStaff();
+    }
+
+    // ───────────── Pedidos ─────────────
+    // Se crean desde Cloud Functions; aquí solo lecturas y cambios puntuales.
+
+    match /pedidos/{pedidoId} {
+      function isOwner() {
+        return signedIn() && resource.data.uid == request.auth.uid;
+      }
+      function isAsignado() {
+        return signedIn()
+          && (resource.data.get('repartidorUid', '') == request.auth.uid
+              || resource.data.get('repartidor_uid', '') == request.auth.uid);
+      }
+
+      // El repartidor ve todos para poder buscar/tomar pedidos en el mapa.
+      allow read: if isOwner() || isRepartidor() || isStaff();
+
+      // Cliente: cancelar, subir comprobante y dejar la reseña de la entrega.
+      allow update: if isOwner()
+        && onlyChanges(['estado', 'canceladoAt', 'updatedAt', 'comprobante_url',
+                        'comprobante_nombre', 'estado_pago', 'motivo_rechazo_pago',
+                        'fecha_limite_pago', 'reviewEntrega'])
+        && (!('estado' in request.resource.data.diff(resource.data).affectedKeys())
+            || request.resource.data.estado == 'Cancelado');
+
+      // Repartidor asignado: estado del viaje y kilometraje.
+      allow update: if isRepartidor() && isAsignado()
+        && onlyChanges(['estado', 'updatedAt', 'fecha_entrega', 'kilometraje']);
+
+      allow create, update, delete: if isStaff();
+
+      // Reseñas de productos dentro del pedido.
+      match /reviewsProductos/{productId} {
+        allow read: if isStaff()
+          || (signedIn() && get(/databases/$(database)/documents/pedidos/$(pedidoId)).data.uid == request.auth.uid);
+        allow create: if signedIn()
+          && get(/databases/$(database)/documents/pedidos/$(pedidoId)).data.uid == request.auth.uid
+          && request.resource.data.clienteUid == request.auth.uid;
+        allow update, delete: if isStaff();
+      }
+    }
+
+    // Kilometraje diario: cada repartidor solo escribe su propio documento
+    // ({uid}_{yyyy-MM-dd}); el panel admin lo lee.
+    match /repartidores_km_diario/{docId} {
+      allow read: if isStaff()
+        || (isRepartidor() && docId.matches(request.auth.uid + '_.*'));
+      allow create, update: if isRepartidor()
+        && docId.matches(request.auth.uid + '_.*')
+        && request.resource.data.repartidorUid == request.auth.uid;
+      allow delete: if isSuperAdmin();
+    }
+
+    // ───────────── Pagos ─────────────
+    // config_qr / config_efectivo los lee el cliente al pagar.
+
+    match /pagos/{pagoId} {
+      allow read: if signedIn() && pagoId in ['config_qr', 'config_efectivo'];
+      allow read: if isStaff();
+      allow write: if isSuperAdmin();
+    }
+
+    // ───────────── Soporte ─────────────
+    // Chat del cliente: support_chats/chat_{uid}
+
+    match /support_chats/{chatId} {
+      function isChatOwner() {
+        return signedIn() && chatId == 'chat_' + request.auth.uid;
+      }
+
+      allow read, create, update: if isChatOwner() || isStaff();
+      allow delete: if isStaff();
+
+      match /messages/{messageId} {
+        allow read, create: if isChatOwner() || isStaff();
+        allow update, delete: if isStaff();
+      }
+    }
+
+    // ───────────── Reportes ─────────────
+
+    match /reports/{reportId} {
+      allow read, write: if isStaff();
+    }
+
+    // ───────────── Consultas collectionGroup (panel admin) ─────────────
+
+    match /{path=**}/reviews/{reviewId} {
+      allow read: if signedIn();
+    }
+    match /{path=**}/reviewsProductos/{reviewId} {
+      allow read: if isStaff();
+    }
+
+    // Todo lo demás: cerrado.
+  }
+}

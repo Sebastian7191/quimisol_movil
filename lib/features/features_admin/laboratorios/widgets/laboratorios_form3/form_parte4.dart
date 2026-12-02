@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/laboratorios/models/laboratorios3_models.dart';
 
@@ -249,7 +249,7 @@ class _MobileItemCard extends StatelessWidget {
                 'Ítem ${item.item}',
                 style: const TextStyle(
                   fontWeight: FontWeight.w800,
-                  fontSize: 15,
+                  fontSize: 23,
                 ),
               ),
               const Spacer(),
@@ -339,7 +339,7 @@ class _SectionCard extends StatelessWidget {
           Text(
             title,
             style: const TextStyle(
-              fontSize: 16,
+              fontSize: 24,
               fontWeight: FontWeight.w800,
               color: Colors.black87,
             ),
@@ -356,11 +356,15 @@ class _Field extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final String? Function(String?)? validator;
+  final int maxLines;
+  final TextInputType? keyboardType;
 
   const _Field({
     required this.controller,
     required this.label,
     this.validator,
+    this.maxLines = 1,
+    this.keyboardType,
   });
 
   @override
@@ -368,6 +372,8 @@ class _Field extends StatelessWidget {
     return TextFormField(
       controller: controller,
       validator: validator,
+      maxLines: maxLines,
+      keyboardType: keyboardType,
       decoration: InputDecoration(
         labelText: label,
         filled: true,

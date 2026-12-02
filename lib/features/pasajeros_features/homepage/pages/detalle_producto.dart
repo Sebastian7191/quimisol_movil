@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:quimisol_movil/core/config/feature_flags.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:quimisol_movil/core/theme/palette.dart';
@@ -147,6 +148,7 @@ class _DetalleProductoPageState extends State<DetalleProductoPage> {
   }
 
   bool _esBotellaDesdeData(Map<String, dynamic> data, ProductModel p) {
+    if (!FeatureFlags.sopladoBotellas) return false;
     final categoria = (data['categoriaNombre'] ?? '').toString().trim();
     if (categoria.isNotEmpty) {
       return categoria.toLowerCase().contains('botella');

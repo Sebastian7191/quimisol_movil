@@ -1,16 +1,15 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/constants/pedido_estado.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
+import 'package:quimisol_movil/shared/widgets/admin_pagination_bar.dart';
 
 import '../controllers/pedidos_controller.dart';
 import 'detalle_pedido.dart';
 import 'pedidos_entregados.dart';
-import 'widgets/depto_block.dart';
 import 'widgets/micro_widgets.dart';
 import 'widgets/stagger_in.dart';
 
@@ -30,20 +29,17 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
   final _searchCtrl = TextEditingController();
   String _q = '';
   String _estado = 'Todos';
-
-  // Paginación para no deslizar infinitamente la lista de pedidos.
-  static const int _pageSize = 8;
-  int _page = 0;
+  String _depto = 'Todos';
+  // Departamentos presentes en los pedidos activos (se recalcula con el stream)
+  final _deptos = ValueNotifier<List<String>>(const []);
+  int _currentPage = 0;
+  static const int _pageSize = 10;
 
   final controller = PedidosController();
   late final AnimationController _bgCtrl;
 
   // ✅ para abrir el pedido de la notificación solo una vez
   bool _openedInitialPedido = false;
-
-  // null = superadmin (ve todo); String = depto del admin (solo su depto)
-  String? _adminDepto;
-  bool _loadingAdmin = true;
 
   @override
   void initState() {
@@ -57,55 +53,19 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
     _searchCtrl.addListener(() {
       final v = _searchCtrl.text.trim();
       if (v == _q) return;
-      setState(() {
-        _q = v;
-        _page = 0;
-      });
+      setState(() { _q = v; _currentPage = 0; });
     });
-
-    _loadAdminDepto();
-  }
-
-  Future<void> _loadAdminDepto() async {
-    try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid == null) {
-        setState(() => _loadingAdmin = false);
-        return;
-      }
-      final doc = await FirebaseFirestore.instance
-          .collection('usuarios')
-          .doc(uid)
-          .get();
-      final data = doc.data() ?? {};
-      final rol = (data['rol'] ?? data['role'] ?? '').toString().trim().toLowerCase();
-      if (rol == 'superadmin') {
-        // superadmin ve todos los pedidos
-        if (mounted) setState(() => _loadingAdmin = false);
-        return;
-      }
-      final depto = (data['departamento'] ?? '').toString().trim();
-      if (mounted) {
-        setState(() {
-          _adminDepto = depto.isNotEmpty ? depto : null;
-          _loadingAdmin = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _loadingAdmin = false);
-    }
   }
 
   @override
   void dispose() {
     _bgCtrl.dispose();
     _searchCtrl.dispose();
+    _deptos.dispose();
     super.dispose();
   }
 
   Future<void> _openEstadoSheet() async {
-    final ink = Palette.ink;
-
     const items = <String>[
       'Todos',
       kEstadoPendiente,
@@ -114,30 +74,54 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
       kEstadoCancelado,
     ];
 
-    String labelFor(String v) {
-      switch (v) {
-        case kEstadoPendiente:
-          return 'Pendiente';
-        case kEstadoAceptado:
-          return 'Aceptado';
-        case kEstadoEnCamino:
-          return 'En camino';
-        case kEstadoEntregado:
-          return 'Entregado';
-        case kEstadoCancelado:
-          return 'Cancelado';
-        default:
-          return 'Todos';
-      }
-    }
+    final res = await _openOptionsSheet(
+      title: 'Filtrar por estado',
+      items: items,
+      selected: _estado,
+      labelFor: _estadoLabel,
+    );
 
-    final res = await showModalBottomSheet<String>(
+    if (res == null) return;
+    setState(() { _estado = res; _currentPage = 0; });
+  }
+
+  Future<void> _openDeptoSheet() async {
+    final res = await _openOptionsSheet(
+      title: 'Filtrar por departamento',
+      items: _deptoOptions(_deptos.value),
+      selected: _depto,
+      labelFor: (v) => v,
+    );
+
+    if (res == null) return;
+    setState(() { _depto = res; _currentPage = 0; });
+  }
+
+  // 'Todos' + departamentos; conserva el seleccionado aunque ya no tenga pedidos
+  List<String> _deptoOptions(List<String> deptos) => [
+        'Todos',
+        ...deptos,
+        if (_depto != 'Todos' && !deptos.contains(_depto)) _depto,
+      ];
+
+  Future<String?> _openOptionsSheet({
+    required String title,
+    required List<String> items,
+    required String selected,
+    required String Function(String) labelFor,
+  }) {
+    final ink = Palette.ink;
+
+    return showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
-      isScrollControlled: false,
+      isScrollControlled: true,
       builder: (_) {
         return SafeArea(
           child: Container(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+            ),
             margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
             decoration: BoxDecoration(
@@ -170,11 +154,11 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Filtrar por estado',
+                        title,
                         style: TextStyle(
                           color: ink,
                           fontWeight: FontWeight.w900,
-                          fontSize: 15,
+                          fontSize: 16.5,
                         ),
                       ),
                     ),
@@ -189,8 +173,12 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
                   ],
                 ),
                 const SizedBox(height: 10),
-                ...items.map((e) {
-                  final selected = e == _estado;
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: items.map((e) {
+                  final isSelected = e == selected;
                   return InkWell(
                     onTap: () => Navigator.pop(context, e),
                     borderRadius: BorderRadius.circular(14),
@@ -199,12 +187,12 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                       margin: const EdgeInsets.only(bottom: 8),
                       decoration: BoxDecoration(
-                        color: selected
+                        color: isSelected
                             ? Palette.button.withValues(alpha: 0.14)
                             : Palette.fieldBg,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: selected
+                          color: isSelected
                               ? Palette.button.withValues(alpha: 0.45)
                               : Palette.ink.withValues(alpha: 0.06),
                         ),
@@ -212,8 +200,8 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
                       child: Row(
                         children: [
                           Icon(
-                            selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                            color: selected
+                            isSelected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                            color: isSelected
                                 ? Palette.primary
                                 : ink.withValues(alpha: 0.35),
                             size: 20,
@@ -232,26 +220,15 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
                       ),
                     ),
                   );
-                }),
+                      }).toList(),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
         );
       },
-    );
-
-    if (res == null) return;
-    setState(() {
-      _estado = res;
-      _page = 0;
-    });
-  }
-
-  void _openEntregados() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => PedidosEntregadosPage(adminDepto: _adminDepto),
-      ),
     );
   }
 
@@ -288,171 +265,165 @@ class _PedidosPageState extends State<PedidosPage> with TickerProviderStateMixin
           : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
-            // ✅ La cabecera ahora hace scroll junto con la lista,
-            // así libera espacio de visión para gestionar los pedidos.
-            SliverToBoxAdapter(
-              child: _PedidosHeader(
-                compact: compact,
-                bgCtrl: _bgCtrl,
-                searchCtrl: _searchCtrl,
-                estado: _estado,
-                onEstado: (v) => setState(() {
-                  _estado = v;
-                  _page = 0;
-                }),
-                onOpenEstadoSheet: _openEstadoSheet,
-                onOpenEntregados: _openEntregados,
+        child: Column(
+          children: [
+            _PedidosHeader(
+              compact: compact,
+              bgCtrl: _bgCtrl,
+              searchCtrl: _searchCtrl,
+              estado: _estado,
+              onEstado: (v) => setState(() { _estado = v; _currentPage = 0; }),
+              onOpenEstadoSheet: _openEstadoSheet,
+              depto: _depto,
+              deptoOptions: _deptos,
+              deptoOptionsOf: _deptoOptions,
+              onDepto: (v) => setState(() { _depto = v; _currentPage = 0; }),
+              onOpenDeptoSheet: _openDeptoSheet,
+              onEntregados:() => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const PedidosEntregadosPage(),
+                ),
               ),
             ),
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: controller.pedidosStream(),
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  return SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(
+            Expanded(
+              child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                stream: controller.pedidosStream(),
+                builder: (context, snap) {
+                  if (snap.hasError) {
+                    return Center(
                       child: Text(
                         'Error: ${snap.error}',
                         style: TextStyle(color: ink),
                       ),
-                    ),
-                  );
-                }
-                if (_loadingAdmin || snap.connectionState == ConnectionState.waiting) {
-                  return const SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: LoadingFancy(text: 'Cargando pedidos…'),
-                  );
-                }
-
-                final docs = snap.data?.docs ?? [];
-                final idToDoc = {for (final d in docs) d.id: d};
-
-                // ✅ si entró desde la push, abrir ese pedido una sola vez
-                if (!_openedInitialPedido &&
-                    widget.initialPedidoId != null &&
-                    widget.initialPedidoId!.trim().isNotEmpty &&
-                    idToDoc.containsKey(widget.initialPedidoId)) {
-                  _openedInitialPedido = true;
-
-                  WidgetsBinding.instance.addPostFrameCallback((_) async {
-                    if (!mounted) return;
-                    await showPedidoDetalleDialog(
-                      context,
-                      widget.initialPedidoId!,
                     );
-                    if (mounted) setState(() {});
-                  });
-                }
+                  }
+                  if (snap.connectionState == ConnectionState.waiting) {
+                    return const LoadingFancy(text: 'Cargando pedidos…');
+                  }
 
-                // ✅ los entregados tienen su propia page (botón "Entregados"
-                // en la cabecera); aquí solo se gestionan los pedidos activos
-                final pedidos = docs
-                    .map((d) => controller.parsePedidoRow(d))
-                    .where((p) => !controller.isEntregado(p))
-                    .toList();
+                  final docs = snap.data?.docs ?? [];
+                  final idToDoc = {for (final d in docs) d.id: d};
 
-                final filtered = controller.filterPedidos(
-                  pedidos: pedidos,
-                  query: _q,
-                  estado: _estado,
-                  adminDepto: _adminDepto,
-                );
+                  // ✅ si entró desde la push, abrir ese pedido una sola vez
+                  if (!_openedInitialPedido &&
+                      widget.initialPedidoId != null &&
+                      widget.initialPedidoId!.trim().isNotEmpty &&
+                      idToDoc.containsKey(widget.initialPedidoId)) {
+                    _openedInitialPedido = true;
 
-                if (filtered.isEmpty) {
-                  return SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: EmptyState(query: _q, estado: _estado),
+                    WidgetsBinding.instance.addPostFrameCallback((_) async {
+                      if (!mounted) return;
+                      await showPedidoDetalleDialog(
+                        context,
+                        widget.initialPedidoId!,
+                      );
+                      if (mounted) setState(() {});
+                    });
+                  }
+
+                  final pedidos = docs
+                      .map((d) => controller.parsePedidoRow(d))
+                      .where((p) => p.estado.toLowerCase() != 'entregado')
+                      .toList();
+
+                  final deptos = controller.departamentosDe(pedidos);
+                  if (!listEquals(deptos, _deptos.value)) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _deptos.value = deptos;
+                    });
+                  }
+
+                  final filtered = controller.filterPedidos(
+                    pedidos: pedidos,
+                    query: _q,
+                    estado: _estado,
+                    departamento: _depto,
                   );
-                }
 
-                final totalPages = pageCountFor(filtered.length, _pageSize);
-                final page = _page.clamp(0, totalPages - 1);
-                final pageItems = paginate(filtered, page, _pageSize);
-                final sections = controller.groupByDepartamento(pageItems);
+                  if (filtered.isEmpty) {
+                    return EmptyState(query: _q, estado: _estado);
+                  }
 
-                // childCount: cabecera (0) + secciones + barra de paginación.
-                final showPager = filtered.length > _pageSize;
+                  final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 99999);
+                  final page = _currentPage.clamp(0, totalPages - 1);
+                  final pageFiltered = filtered.skip(page * _pageSize).take(_pageSize).toList();
+                  final sections = controller.groupByDepartamento(pageFiltered);
 
-                return SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (_, i) {
-                        if (i == 0) {
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Row(
-                              children: [
-                                Text(
-                                  'Resultados',
-                                  style: TextStyle(
-                                    color: ink.withValues(alpha: 0.55),
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                CountPill(count: filtered.length),
-                                const Spacer(),
-                                if (!compact)
-                                  const HintPill(text: 'Toca un pedido para ver detalle'),
-                              ],
-                            ),
-                          );
-                        }
-
-                        // Último ítem: barra de paginación.
-                        if (showPager && i == sections.length + 1) {
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 4, bottom: 8),
-                            child: PaginationBar(
-                              currentPage: page,
-                              totalItems: filtered.length,
-                              pageSize: _pageSize,
-                              itemLabel: 'pedidos',
-                              onPageChanged: (p) => setState(() => _page = p),
-                            ),
-                          );
-                        }
-
-                        final s = sections[i - 1];
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
-                          child: DeptoBlock(
-                            title: s.departamento,
-                            count: s.pedidos.length,
-                            children: List.generate(s.pedidos.length, (idx) {
-                              final p = s.pedidos[idx];
-                              final delay = math.min(420, (idx + i) * 18);
-
-                              return StaggerIn(
-                                delayMs: delay,
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    bottom: idx == s.pedidos.length - 1 ? 0 : 10,
-                                  ),
-                                  child: PedidoCard(
-                                    pedido: p,
-                                    onTap: () async {
-                                      final doc = idToDoc[p.id];
-                                      if (doc == null) return;
-                                      await showPedidoDetalleDialog(context, doc.id);
-                                      if (mounted) setState(() {});
-                                    },
-                                  ),
+                  return Column(
+                    children: [
+                      Expanded(
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                          itemCount: sections.length + 1,
+                          itemBuilder: (_, i) {
+                            if (i == 0) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Row(
+                                  children: [
+                                    Text(
+                                      'Resultados',
+                                      style: TextStyle(
+                                        color: ink.withValues(alpha: 0.55),
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14.5,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    CountPill(count: filtered.length),
+                                    const Spacer(),
+                                    if (!compact)
+                                      const HintPill(text: 'Toca un pedido para ver detalle'),
+                                  ],
                                 ),
                               );
-                            }),
-                          ),
-                        );
-                      },
-                      childCount: sections.length + 1 + (showPager ? 1 : 0),
-                    ),
-                  ),
-                );
-              },
+                            }
+
+                            final s = sections[i - 1];
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: _DeptoBlock(
+                                title: s.departamento,
+                                count: s.pedidos.length,
+                                children: List.generate(s.pedidos.length, (idx) {
+                                  final p = s.pedidos[idx];
+                                  final delay = math.min(420, (idx + i) * 18);
+
+                                  return StaggerIn(
+                                    delayMs: delay,
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        bottom: idx == s.pedidos.length - 1 ? 0 : 10,
+                                      ),
+                                      child: PedidoCard(
+                                        pedido: p,
+                                        onTap: () async {
+                                          final doc = idToDoc[p.id];
+                                          if (doc == null) return;
+                                          await showPedidoDetalleDialog(context, doc.id);
+                                          if (mounted) setState(() {});
+                                        },
+                                      ),
+                                    ),
+                                  );
+                                }),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      AdminPaginationBar(
+                        currentPage: page,
+                        totalItems: filtered.length,
+                        pageSize: _pageSize,
+                        onPrev: page > 0 ? () => setState(() => _currentPage = page - 1) : null,
+                        onNext: (page + 1) * _pageSize < filtered.length ? () => setState(() => _currentPage = page + 1) : null,
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
           ],
         ),
@@ -524,7 +495,12 @@ class _PedidosHeader extends StatelessWidget {
     required this.estado,
     required this.onEstado,
     required this.onOpenEstadoSheet,
-    required this.onOpenEntregados,
+    required this.depto,
+    required this.deptoOptions,
+    required this.deptoOptionsOf,
+    required this.onDepto,
+    required this.onOpenDeptoSheet,
+    required this.onEntregados,
   });
 
   final bool compact;
@@ -532,8 +508,13 @@ class _PedidosHeader extends StatelessWidget {
   final TextEditingController searchCtrl;
   final String estado;
   final ValueChanged<String> onEstado;
-  final VoidCallback onOpenEntregados;
   final VoidCallback onOpenEstadoSheet;
+  final String depto;
+  final ValueListenable<List<String>> deptoOptions;
+  final List<String> Function(List<String>) deptoOptionsOf;
+  final ValueChanged<String> onDepto;
+  final VoidCallback onOpenDeptoSheet;
+  final VoidCallback onEntregados;
 
   @override
   Widget build(BuildContext context) {
@@ -610,7 +591,7 @@ class _PedidosHeader extends StatelessWidget {
                             'Pedidos',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 20,
+                              fontSize: 22,
                               fontWeight: FontWeight.w900,
                               letterSpacing: -0.2,
                             ),
@@ -621,15 +602,63 @@ class _PedidosHeader extends StatelessWidget {
                             style: TextStyle(
                               color: Colors.white70,
                               fontWeight: FontWeight.w700,
-                              fontSize: 12.5,
+                              fontSize: 16,
                             ),
                           ),
                         ],
                       ),
                     ),
 
+                    // Botón Entregados
+                    InkWell(
+                      onTap: onEntregados,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        height: 42,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.done_all_rounded, color: Colors.white, size: 18),
+                            SizedBox(width: 6),
+                            Text(
+                              'Entregados',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+
                     // ✅ En móvil: mejor botón (abre bottom sheet)
-                    if (compact)
+                    if (compact) ...[
+                      InkWell(
+                        onTap: onOpenDeptoSheet,
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          height: 42,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          decoration: BoxDecoration(
+                            color: depto == 'Todos'
+                                ? Colors.white.withValues(alpha: 0.18)
+                                : Colors.white.withValues(alpha: 0.34),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: const Icon(Icons.map_rounded, color: Colors.white, size: 18),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       InkWell(
                         onTap: onOpenEstadoSheet,
                         borderRadius: BorderRadius.circular(14),
@@ -650,9 +679,20 @@ class _PedidosHeader extends StatelessWidget {
                             ],
                           ),
                         ),
-                      )
-                    else
+                      ),
+                    ] else ...[
+                      ValueListenableBuilder<List<String>>(
+                        valueListenable: deptoOptions,
+                        builder: (_, deptos, __) => _FilterMini(
+                          value: depto,
+                          items: deptoOptionsOf(deptos),
+                          labelFor: (v) => v == 'Todos' ? 'Todos los deptos' : v,
+                          onChanged: onDepto,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
                       _EstadoFilterMini(value: estado, onChanged: onEstado),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -681,7 +721,7 @@ class _PedidosHeader extends StatelessWidget {
                           decoration: InputDecoration(
                             hintText: compact
                                 ? 'Buscar por código, dirección…'
-                                : 'Buscar por código, dirección, uid o depto…',
+                                : 'Buscar por código, dirección o depto…',
                             border: InputBorder.none,
                             hintStyle: TextStyle(
                               color: ink.withValues(alpha: 0.35),
@@ -721,49 +761,6 @@ class _PedidosHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                InkWell(
-                  onTap: onOpenEntregados,
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.30)),
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          height: 30,
-                          width: 30,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.20),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            Icons.task_alt_rounded,
-                            color: Colors.white,
-                            size: 17,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Text(
-                            'Ver pedidos entregados',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, color: Colors.white70),
-                      ],
-                    ),
-                  ),
-                ),
               ],
             ),
           ),
@@ -780,8 +777,6 @@ class _EstadoFilterMini extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = Palette.ink;
-
     const items = <String>[
       'Todos',
       kEstadoPendiente,
@@ -798,14 +793,37 @@ class _EstadoFilterMini extends StatelessWidget {
           return 'Aceptado';
         case kEstadoEnCamino:
           return 'En camino';
-        case kEstadoEntregado:
-          return 'Entregado';
         case kEstadoCancelado:
           return 'Cancelado';
         default:
           return 'Todos';
       }
     }
+
+    return _FilterMini(
+      value: value,
+      items: items,
+      labelFor: labelFor,
+      onChanged: onChanged,
+    );
+  }
+}
+
+class _FilterMini extends StatelessWidget {
+  const _FilterMini({
+    required this.value,
+    required this.items,
+    required this.labelFor,
+    required this.onChanged,
+  });
+  final String value;
+  final List<String> items;
+  final String Function(String) labelFor;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Palette.ink;
 
     return Container(
       height: 42,
@@ -824,7 +842,7 @@ class _EstadoFilterMini extends StatelessWidget {
           style: const TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.w900,
-            fontSize: 12.5,
+            fontSize: 14,
           ),
           onChanged: (v) => onChanged(v ?? 'Todos'),
           selectedItemBuilder: (_) => items.map((e) => Center(child: Text(labelFor(e)))).toList(),
@@ -840,6 +858,84 @@ class _EstadoFilterMini extends StatelessWidget {
               )
               .toList(growable: false),
         ),
+      ),
+    );
+  }
+}
+
+/* ================= SECCIONES POR DEPTO ================= */
+
+class _DeptoBlock extends StatelessWidget {
+  const _DeptoBlock({
+    required this.title,
+    required this.count,
+    required this.children,
+  });
+
+  final String title;
+  final int count;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Palette.ink;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Palette.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: ink.withValues(alpha: 0.06)),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                height: 34,
+                width: 34,
+                decoration: BoxDecoration(
+                  color: Palette.button.withValues(alpha: 0.26),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Palette.primary.withValues(alpha: 0.10)),
+                ),
+                child: const Icon(Icons.map_rounded, color: Palette.primary, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: ink,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14.5,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Palette.fieldBg,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: ink.withValues(alpha: 0.06)),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    color: ink.withValues(alpha: 0.8),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...children,
+        ],
       ),
     );
   }

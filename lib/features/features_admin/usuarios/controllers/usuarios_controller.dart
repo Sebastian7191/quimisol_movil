@@ -1,5 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:quimisol_movil/core/utils/user_name_resolver.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_modular/flutter_modular.dart';
+
+import 'package:quimisol_movil/shared/services/auth_service.dart';
 
 import '../data/user_row.dart';
 
@@ -10,13 +15,20 @@ class UsuariosController {
   final TextEditingController searchCtrl = TextEditingController();
   String roleFilter = 'Todos';
 
+  // ================= PERMISOS =================
+
+  Future<String?> getCurrentUserRole() {
+    return Modular.get<AuthService>().getUserRole();
+  }
+
+  Future<bool> isCurrentUserSuperAdmin() async {
+    return (await getCurrentUserRole()) == 'superadmin';
+  }
+
   // ================= STREAM =================
 
   Stream<QuerySnapshot<Map<String, dynamic>>> usersStream() {
-    return _db
-        .collection('usuarios')
-        .orderBy('created_at', descending: true)
-        .snapshots();
+    return _db.collection('usuarios').snapshots();
   }
 
   // ================= FILTER =================
@@ -26,14 +38,18 @@ class UsuariosController {
     required String query,
     required String roleFilter,
   }) {
-    final name = (data['name'] ?? '').toString().toLowerCase();
+    final name = UserNameResolver.display(data, fallback: '').toLowerCase();
     final email = (data['email'] ?? '').toString().toLowerCase();
     final role = (data['role'] ?? '').toString().toLowerCase();
 
     // ocultar siempre superadmin
     if (role == 'superadmin') return false;
 
-    if (roleFilter != 'Todos' && role != roleFilter) return false;
+    if (roleFilter == 'baneados') {
+      if (data['baneado'] != true) return false;
+    } else if (roleFilter != 'Todos' && role != roleFilter) {
+      return false;
+    }
     if (query.isEmpty) return true;
 
     final q = query.toLowerCase();
@@ -47,12 +63,15 @@ class UsuariosController {
     String query,
     String roleFilter,
   ) {
-    return docs
+    final list = docs
         .where(
           (d) => matches(data: d.data(), query: query, roleFilter: roleFilter),
         )
         .map((d) => UserRow.fromFirestore(d.id, d.data()))
         .toList();
+
+    list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return list;
   }
 
   // ================= ROLE =================
@@ -68,6 +87,16 @@ class UsuariosController {
 
     final snap = await userRef.get();
     final userData = snap.data() ?? {};
+
+    final currentTargetRole =
+        (userData['role'] ?? '').toString().trim().toLowerCase();
+    final touchesAdmin = role == 'admin' || currentTargetRole == 'admin';
+
+    if (touchesAdmin && !(await isCurrentUserSuperAdmin())) {
+      throw Exception(
+        'Solo un superadmin puede asignar o modificar el rol de administrador',
+      );
+    }
 
     final payload = <String, dynamic>{
       'uid': uid,
@@ -157,6 +186,32 @@ class UsuariosController {
     }
 
     await batch.commit();
+  }
+
+  // ================= BANEO =================
+
+  /// Solo se puede banear a clientes (no a staff ni repartidores).
+  static bool esBaneable(String role) =>
+      role == 'cliente' || role == 'cliente_mayorista';
+
+  /// Deshabilita la cuenta en Firebase Auth, cierra sus sesiones y bloquea
+  /// el correo para nuevos registros (Cloud Function `banearUsuario`).
+  Future<void> banear({required String uid, String motivo = ''}) async {
+    await _callBan('banearUsuario', {'uid': uid, 'motivo': motivo.trim()});
+  }
+
+  Future<void> desbanear({required String uid}) async {
+    await _callBan('desbanearUsuario', {'uid': uid});
+  }
+
+  Future<void> _callBan(String name, Map<String, dynamic> data) async {
+    try {
+      await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable(name)
+          .call(data);
+    } on FirebaseFunctionsException catch (e) {
+      throw Exception(e.message ?? e.code);
+    }
   }
 
   // ================= ALMACÉN =================

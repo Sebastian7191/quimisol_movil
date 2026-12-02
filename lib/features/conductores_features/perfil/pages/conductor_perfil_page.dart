@@ -48,14 +48,6 @@ class _ConductorProfilePageState extends State<ConductorProfilePage> {
     );
   }
 
-  void _openAjustes() => _toast('Abrir Ajustes (pendiente)');
-
-  void _toast(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg)),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final ink = Palette.ink;
@@ -80,24 +72,14 @@ class _ConductorProfilePageState extends State<ConductorProfilePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '¡Hola, ${_firstName(name)}!',
-                          style: TextStyle(
-                            color: ink,
-                            fontSize: 28,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: -0.4,
-                          ),
-                        ),
-                      ),
-                      _SoftIconButton(
-                        icon: Icons.settings_rounded,
-                        onTap: _openAjustes,
-                      ),
-                    ],
+                  Text(
+                    '¡Hola, ${_firstName(name)}!',
+                    style: TextStyle(
+                      color: ink,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.4,
+                    ),
                   ),
                   const SizedBox(height: 16),
 
@@ -151,18 +133,6 @@ class _ConductorProfilePageState extends State<ConductorProfilePage> {
 
                   const SizedBox(height: 26),
 
-                  const _SectionTitleX(title: 'Actividad'),
-                  const SizedBox(height: 14),
-
-                  _MenuRowSimple(
-                    icon: Icons.history_rounded,
-                    label: 'Historial de entregas',
-                    accent: Palette.primary,
-                    onTap: _openHistorial,
-                  ),
-
-                  const SizedBox(height: 26),
-
                   const _SectionTitleX(title: 'Cuenta'),
                   const SizedBox(height: 14),
 
@@ -204,40 +174,6 @@ class _SectionTitleX extends StatelessWidget {
         fontWeight: FontWeight.w900,
         fontSize: 19,
         letterSpacing: -0.2,
-      ),
-    );
-  }
-}
-
-class _SoftIconButton extends StatelessWidget {
-  const _SoftIconButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final ink = Palette.ink;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      splashColor: Colors.transparent,
-      highlightColor: Colors.transparent,
-      child: Container(
-        height: 46,
-        width: 46,
-        decoration: BoxDecoration(
-          color: Palette.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: ink.withValues(alpha: 0.06)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
-              blurRadius: 18,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Icon(icon, color: ink.withValues(alpha: 0.75), size: 23),
       ),
     );
   }

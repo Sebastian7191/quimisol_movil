@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 
@@ -32,7 +32,7 @@ class FormUiHelpers {
             title,
             style: const TextStyle(
               fontWeight: FontWeight.w900,
-              fontSize: 18,
+              fontSize: 26,
               color: Colors.black87,
             ),
           ),
@@ -41,7 +41,7 @@ class FormUiHelpers {
             Text(
               subtitle,
               style: TextStyle(
-                fontSize: 12.5,
+                fontSize: 20,
                 color: Colors.black.withValues(alpha: 0.62),
                 fontWeight: FontWeight.w500,
                 height: 1.4,
@@ -76,7 +76,7 @@ class FormUiHelpers {
             title,
             style: const TextStyle(
               fontWeight: FontWeight.w800,
-              fontSize: 15,
+              fontSize: 23,
             ),
           ),
           const SizedBox(height: 10),
@@ -96,6 +96,9 @@ class FormUiHelpers {
     TextInputType? keyboardType,
     List<TextInputFormatter>? inputFormatters,
     String? Function(String?)? validator,
+    VoidCallback? onTap,
+    bool readOnly = false,
+    Widget? suffixIcon,
   }) {
     return SizedBox(
       width: width == double.infinity ? null : width,
@@ -104,6 +107,8 @@ class FormUiHelpers {
         maxLines: maxLines,
         keyboardType: keyboardType,
         inputFormatters: inputFormatters,
+        readOnly: readOnly,
+        onTap: onTap,
         validator: validator ??
             (requiredField
                 ? (v) {
@@ -117,6 +122,7 @@ class FormUiHelpers {
           labelText: label,
           filled: true,
           fillColor: Colors.white,
+          suffixIcon: suffixIcon,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -179,7 +185,7 @@ class FormUiHelpers {
     return SizedBox(
       width: width,
       child: DropdownButtonFormField<T>(
-        initialValue: safeValue,
+        value: safeValue,
         onChanged: onChanged,
         decoration: InputDecoration(
           labelText: label,

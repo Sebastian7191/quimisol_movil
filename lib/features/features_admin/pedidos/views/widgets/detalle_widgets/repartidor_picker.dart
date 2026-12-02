@@ -5,9 +5,6 @@ import 'package:quimisol_movil/features/features_admin/pedidos/controllers/detal
 
 import 'warn_box.dart';
 
-/// Selector de repartidor. Si el pedido tiene fecha de envío, marca como
-/// "Ocupado" (y no deja elegir) a los repartidores que ya tienen otro pedido
-/// activo a menos de [PedidoDetalleController.ventanaOcupado] de esa hora.
 class RepartidorPickerWidget extends StatefulWidget {
   const RepartidorPickerWidget({
     super.key,
@@ -24,6 +21,8 @@ class RepartidorPickerWidget extends StatefulWidget {
   final String pedidoId;
   final String departamento;
   final String almacenId;
+
+  /// Fecha de envío elegida; se usa para marcar repartidores ocupados.
   final DateTime? fechaEnvio;
   final String? valueUid;
   final String? valueNombre;
@@ -35,47 +34,38 @@ class RepartidorPickerWidget extends StatefulWidget {
 }
 
 class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
-  // Futures guardados: si se crearan en build, cada setState del formulario
-  // volvería a consultar Firestore.
   late Future<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _repartidores;
-  Future<Map<String, List<PedidoOcupado>>>? _ocupados;
+  Future<Map<String, DateTime>>? _ocupados;
 
   @override
   void initState() {
     super.initState();
-    _cargarRepartidores();
-    _cargarOcupados();
-  }
-
-  @override
-  void didUpdateWidget(covariant RepartidorPickerWidget old) {
-    super.didUpdateWidget(old);
-    if (old.departamento != widget.departamento ||
-        old.almacenId != widget.almacenId) {
-      _cargarRepartidores();
-    }
-    if (old.fechaEnvio != widget.fechaEnvio ||
-        old.pedidoId != widget.pedidoId) {
-      _cargarOcupados();
-    }
-  }
-
-  void _cargarRepartidores() {
     _repartidores = widget.controller.fetchRepartidores(
       departamento: widget.departamento.trim(),
       almacenId: widget.almacenId.trim(),
     );
+    _ocupados = _fetchOcupados();
   }
 
-  void _cargarOcupados() {
-    final fecha = widget.fechaEnvio;
-    _ocupados = fecha == null
-        ? null
-        : widget.controller.fetchOcupados(
-            fecha: fecha,
-            excluirPedidoId: widget.pedidoId,
-          );
+  @override
+  void didUpdateWidget(covariant RepartidorPickerWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fechaEnvio != widget.fechaEnvio) {
+      _ocupados = _fetchOcupados();
+    }
   }
+
+  Future<Map<String, DateTime>>? _fetchOcupados() {
+    final fecha = widget.fechaEnvio;
+    if (fecha == null) return null;
+    return widget.controller.fetchRepartidoresOcupados(
+      fechaEnvio: fecha,
+      excludePedidoId: widget.pedidoId,
+    );
+  }
+
+  String _hhmm(DateTime d) =>
+      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) {
@@ -83,9 +73,7 @@ class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
     final alm = widget.almacenId.trim();
 
     if (dep.isEmpty && alm.isEmpty) {
-      return const WarnBox(
-        text: 'Este pedido no tiene departamento ni almacenId.',
-      );
+      return const WarnBox(text: 'Este pedido no tiene departamento ni almacenId.');
     }
 
     return FutureBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
@@ -100,64 +88,45 @@ class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
 
         final options = snap.data ?? [];
         if (options.isEmpty) {
-          final extra = alm.isNotEmpty
-              ? '(almacenId: "$alm")'
-              : '(depto: "$dep")';
-          return WarnBox(text: 'No hay repartidores disponibles. $extra');
+          return WarnBox(
+            text: dep.isNotEmpty
+                ? 'No hay repartidores en $dep.'
+                : 'No hay repartidores en el departamento de este pedido.',
+          );
         }
 
         final repartidoresMap = <String, String>{
           for (final doc in options)
-            doc.id:
-                ((doc.data()['name'] ?? doc.data()['nombre'] ?? 'Repartidor')
+            doc.id: ((doc.data()['name'] ??
+                        doc.data()['nombre'] ??
+                        'Repartidor')
                     .toString()
                     .trim()),
         };
 
-        return FutureBuilder<Map<String, List<PedidoOcupado>>>(
+        return FutureBuilder<Map<String, DateTime>>(
           future: _ocupados,
-          builder: (context, ocupSnap) {
-            final verificando =
-                _ocupados != null &&
-                ocupSnap.connectionState == ConnectionState.waiting;
-            final ocupados = ocupSnap.data ?? const {};
-
-            return _buildDropdown(
-              repartidoresMap: repartidoresMap,
-              ocupados: ocupados,
-              verificando: verificando,
-              errorOcupados: ocupSnap.hasError,
-            );
+          builder: (context, ocSnap) {
+            final ocupados = ocSnap.data ?? const <String, DateTime>{};
+            return _buildDropdown(repartidoresMap, ocupados);
           },
         );
       },
     );
   }
 
-  Widget _buildDropdown({
-    required Map<String, String> repartidoresMap,
-    required Map<String, List<PedidoOcupado>> ocupados,
-    required bool verificando,
-    required bool errorOcupados,
-  }) {
-    final fecha = widget.fechaEnvio;
+  Widget _buildDropdown(
+    Map<String, String> repartidoresMap,
+    Map<String, DateTime> ocupados,
+  ) {
     final valueUid = widget.valueUid;
+    final onChanged = widget.onChanged;
 
     // ✅ Evita crash si valueUid no está en items
     final current = (valueUid != null && repartidoresMap.containsKey(valueUid))
         ? valueUid
         : null;
-
-    final choqueActual = current == null ? null : ocupados[current];
-
-    String? nota;
-    if (fecha == null) {
-      nota = 'Elige la fecha de envío para ver qué repartidores están libres.';
-    } else if (verificando) {
-      nota = 'Verificando disponibilidad…';
-    } else if (errorOcupados) {
-      nota = 'No se pudo verificar la disponibilidad de los repartidores.';
-    }
+    final currentOcupado = current == null ? null : ocupados[current];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -170,8 +139,8 @@ class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
             color: Palette.fieldBg,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: choqueActual != null
-                  ? Palette.statsDanger.withValues(alpha: 0.55)
+              color: currentOcupado != null
+                  ? Palette.statsDanger
                   : Palette.ink.withValues(alpha: 0.06),
             ),
           ),
@@ -184,75 +153,77 @@ class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
                     ? widget.valueNombre!.trim()
                     : 'Seleccionar repartidor…',
               ),
-              // Lo que se ve cerrado: solo el nombre.
-              selectedItemBuilder: (_) => [
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('— Sin asignar —'),
-                ),
-                ...repartidoresMap.values.map(
-                  (nombre) => Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      nombre,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ),
-              ],
               items: [
                 const DropdownMenuItem<String?>(
                   value: null,
                   child: Text('— Sin asignar —'),
                 ),
                 ...repartidoresMap.entries.map((e) {
-                  final choques = ocupados[e.key];
-                  final ocupado = choques != null && choques.isNotEmpty;
+                  final ocupadoEn = ocupados[e.key];
                   return DropdownMenuItem<String?>(
                     value: e.key,
-                    // Ocupado: no se puede elegir (salvo que ya sea el
-                    // asignado, para no romper el valor actual).
-                    enabled: !ocupado || e.key == current,
-                    child: _RepartidorItem(
-                      nombre: e.value,
-                      ocupadoHasta: ocupado && fecha != null
-                          ? choques.first.horaTexto(fecha)
-                          : null,
+                    // Ocupado: no se puede elegir (salvo que ya sea el actual).
+                    enabled: ocupadoEn == null || e.key == current,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            e.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ocupadoEn == null
+                                ? null
+                                : TextStyle(
+                                    color: Palette.ink.withValues(alpha: 0.45),
+                                  ),
+                          ),
+                        ),
+                        if (ocupadoEn != null) _ocupadoTag(ocupadoEn),
+                      ],
                     ),
                   );
                 }),
               ],
-              onChanged: widget.onChanged == null
+              onChanged: onChanged == null
                   ? null
-                  : (uid) => widget.onChanged!(
-                      uid,
-                      uid == null ? null : repartidoresMap[uid],
-                    ),
+                  : (uid) =>
+                      onChanged(uid, uid == null ? null : repartidoresMap[uid]),
             ),
           ),
         ),
-        if (choqueActual != null &&
-            choqueActual.isNotEmpty &&
-            fecha != null) ...[
-          const SizedBox(height: 8),
-          _ChoqueBox(
-            nombre: repartidoresMap[current] ?? 'El repartidor',
-            choques: choqueActual,
-            referencia: fecha,
-          ),
-        ] else if (nota != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            nota,
-            style: TextStyle(
-              color: Palette.ink.withValues(alpha: 0.55),
-              fontWeight: FontWeight.w700,
-              fontSize: 11.5,
+        if (currentOcupado != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Text(
+              'Este repartidor ya tiene otro pedido a las '
+              '${_hhmm(currentOcupado)}. Elige otro o cambia la fecha.',
+              style: const TextStyle(
+                color: Palette.statsDanger,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
-        ],
       ],
+    );
+  }
+
+  Widget _ocupadoTag(DateTime en) {
+    return Container(
+      margin: const EdgeInsets.only(left: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Palette.statsDanger.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        'Ocupado · ${_hhmm(en)}',
+        style: const TextStyle(
+          color: Palette.statsDanger,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
     );
   }
 
@@ -272,113 +243,6 @@ class _RepartidorPickerWidgetState extends State<RepartidorPickerWidget> {
           color: Palette.ink.withValues(alpha: 0.7),
           fontWeight: FontWeight.w800,
         ),
-      ),
-    );
-  }
-}
-
-/// Fila del menú: nombre + etiqueta "Ocupado 14:30" si tiene otro pedido.
-class _RepartidorItem extends StatelessWidget {
-  const _RepartidorItem({required this.nombre, this.ocupadoHasta});
-
-  final String nombre;
-  final String? ocupadoHasta;
-
-  @override
-  Widget build(BuildContext context) {
-    final ocupado = ocupadoHasta != null;
-
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            nombre,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: ocupado
-                  ? Palette.ink.withValues(alpha: 0.45)
-                  : Palette.ink,
-            ),
-          ),
-        ),
-        if (ocupado) ...[
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: Palette.statsDanger.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: Palette.statsDanger.withValues(alpha: 0.35),
-              ),
-            ),
-            child: Text(
-              'Ocupado $ocupadoHasta',
-              style: const TextStyle(
-                color: Palette.statsDanger,
-                fontWeight: FontWeight.w800,
-                fontSize: 11,
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// Aviso cuando el repartidor seleccionado choca con otro pedido (por
-/// ejemplo, si se cambió la fecha después de asignarlo).
-class _ChoqueBox extends StatelessWidget {
-  const _ChoqueBox({
-    required this.nombre,
-    required this.choques,
-    required this.referencia,
-  });
-
-  final String nombre;
-  final List<PedidoOcupado> choques;
-  final DateTime referencia;
-
-  @override
-  Widget build(BuildContext context) {
-    final detalle = choques
-        .map((c) {
-          final cod = c.codigo.isEmpty ? '' : '#${c.codigo} ';
-          return '$cod(${c.horaTexto(referencia)})';
-        })
-        .join(', ');
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Palette.statsDanger.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Palette.statsDanger.withValues(alpha: 0.30)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(
-            Icons.event_busy_rounded,
-            size: 18,
-            color: Palette.statsDanger,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '$nombre ya tiene otro pedido a esa hora: $detalle.',
-              style: const TextStyle(
-                color: Palette.statsDanger,
-                fontWeight: FontWeight.w800,
-                fontSize: 12,
-                height: 1.25,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

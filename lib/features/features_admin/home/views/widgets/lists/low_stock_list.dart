@@ -15,7 +15,7 @@ class LowStockList extends StatelessWidget {
     return Column(
       children: items.map((p) {
         final danger = p.stock <= 0;
-        final warn = p.stock > 0 && p.stock <= 5;
+        final warn = p.stock > 0 && p.stock <= kStockBajoUmbral;
         final color = danger ? Palette.statsDanger : (warn ? Palette.statsWarning : Palette.secondary);
 
         return Container(
@@ -46,14 +46,14 @@ class LowStockList extends StatelessWidget {
                     Text(p.nombre,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: Palette.ink)),
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900, color: Palette.ink)),
                     if (p.almacenNombre.isNotEmpty) ...[
                       const SizedBox(height: 2),
                       Text(
                         p.almacenNombre,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Palette.ink.withValues(alpha: 0.65)),
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Palette.ink.withValues(alpha: 0.65)),
                       ),
                     ],
                   ],
@@ -67,7 +67,7 @@ class LowStockList extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                   border: Border.all(color: color.withValues(alpha: 0.35)),
                 ),
-                child: Text('Stock: ${p.stock}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: color)),
+                child: Text('Stock: ${p.stock}', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: color)),
               ),
             ],
           ),

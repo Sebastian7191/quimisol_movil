@@ -13,12 +13,14 @@ class EntregaItem {
   final double? rating; // 1..5
   final String? ratingComment;
 
-  final DateTime deliveredAt;
+  /// Fecha de entrega (o del último movimiento si aún no se entregó).
+  /// Null si el pedido no tiene ninguna fecha.
+  final DateTime? deliveredAt;
 
   EntregaItem({
     required this.id,
     required this.estado,
-    required this.deliveredAt,
+    this.deliveredAt,
     this.pedidoCodigo,
     this.clienteNombre,
     this.direccion,
@@ -30,17 +32,29 @@ class EntregaItem {
   factory EntregaItem.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? {};
 
-    DateTime deliveredAt = DateTime.now();
-    final ts = d['delivered_at'];
-    if (ts is Timestamp) deliveredAt = ts.toDate();
+    DateTime? fecha(dynamic v) => v is Timestamp ? v.toDate() : null;
+
+    // fecha_entrega se guarda al marcar "Entregado". Pedidos anteriores no la
+    // tienen: se usa el último movimiento del pedido.
+    final deliveredAt =
+        fecha(d['fecha_entrega']) ??
+        fecha(d['updatedAt']) ??
+        fecha(d['createdAt']);
 
     double? total;
     final t = d['total'];
     if (t is num) total = t.toDouble();
 
+    // La calificación de la entrega la deja el cliente en reviewEntrega.
+    final review = d['reviewEntrega'];
+    final reviewMap = review is Map ? review : const {};
+
     double? rating;
-    final r = d['rating'];
+    final r = reviewMap['rating'] ?? d['rating'];
     if (r is num) rating = r.toDouble();
+
+    final comment =
+        (reviewMap['comentario'] ?? d['rating_comment'])?.toString();
 
     return EntregaItem(
       id: doc.id,
@@ -50,7 +64,7 @@ class EntregaItem {
       total: total,
       estado: (d['estado'] ?? 'desconocido').toString(),
       rating: rating,
-      ratingComment: d['rating_comment']?.toString(),
+      ratingComment: comment,
       deliveredAt: deliveredAt,
     );
   }

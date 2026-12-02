@@ -1,11 +1,11 @@
 // lib/features/banners/pages/banners.dart
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/banners/widgets/dialog/banner_dialog.dart';
-import 'package:quimisol_movil/features/features_admin/banners/widgets/dialog/form_result.dart';
 import 'package:quimisol_movil/shared/dialogs/delete_dialog.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
 
 
 
@@ -25,15 +25,15 @@ class BannersPage extends StatefulWidget {
 
 class _BannersPageState extends State<BannersPage> {
   final controller = BannersController();
-
-  // Paginación para no deslizar infinitamente la grilla de banners.
-  static const int _pageSize = 8;
-  int _page = 0;
+  // Se crea una sola vez: si se recrea en build, cada setState vuelve a
+  // suscribirse, pasa por "cargando" y la página parpadea.
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _bannersStream =
+      controller.bannersStream();
 
   @override
   void initState() {
     super.initState();
-    controller.searchCtrl.addListener(() => setState(() => _page = 0));
+    controller.searchCtrl.addListener(() => setState(() {}));
   }
 
   @override
@@ -42,18 +42,23 @@ class _BannersPageState extends State<BannersPage> {
     super.dispose();
   }
 
-  Stream<QuerySnapshot<Map<String, dynamic>>> _bannersStream() =>
-      controller.bannersStream();
-
-  Future<BannerFormResult?> _showBannerDialog(Widget dialog) {
+  Future<BannerDialogResult?> _showBannerDialog(Widget dialog) {
     FocusManager.instance.primaryFocus?.unfocus();
 
-    return showDialog<BannerFormResult>(
+    return showDialog<BannerDialogResult>(
       context: context,
-      useRootNavigator: true, // ✅ CLAVE en Modular / navigators anidados
+      useRootNavigator: true,
       barrierDismissible: false,
       builder: (_) => dialog,
     );
+  }
+
+  Future<String> _uploadBannerImage(Uint8List bytes, String docId) async {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final path = 'banners/$docId/$ts.jpg';
+    final ref = FirebaseStorage.instance.ref().child(path);
+    final task = await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+    return task.ref.getDownloadURL();
   }
 
   Future<void> _openAddDialog() async {
@@ -64,12 +69,19 @@ class _BannersPageState extends State<BannersPage> {
     if (res == null) return;
 
     try {
+      String imageUrl = '';
+      if (res.pickedImageBytes != null) {
+        imageUrl = await _uploadBannerImage(
+          res.pickedImageBytes!,
+          'new_${DateTime.now().millisecondsSinceEpoch}',
+        );
+      }
       await controller.crearBanner(
         titulo: res.titulo,
         subtitulo: res.subtitulo,
-        imagen: res.imagen,
-        estado: res.estado,
-        idproducto: res.idproducto,
+        imagen: imageUrl,
+        estado: res.activo ? 'ACTIVO' : 'INACTIVO',
+        idproducto: '',
       );
 
       if (mounted) {
@@ -93,30 +105,33 @@ class _BannersPageState extends State<BannersPage> {
     required String docId,
     required Map<String, dynamic> data,
   }) async {
-    // ✅ IMPORTANTE:
-    // Quité initialImagen/initialEstado/initialIdProducto porque tu BannerDialog
-    // no los tiene con ese nombre (por eso el error).
-    // Si quieres precarga completa, pásame el constructor real de BannerDialog
-    // y lo dejo exacto.
+    final existingImage = (data['imagen'] ?? '').toString();
+    final isActivo = (data['estado'] ?? '').toString().toUpperCase() == 'ACTIVO';
+
     final res = await _showBannerDialog(
       BannerDialog(
         title: 'Editar banner',
         initialTitulo: (data['titulo'] ?? '').toString(),
         initialSubtitulo: (data['subtitulo'] ?? '').toString(),
-        // ❌ NO PASAR: initialImagen / initialEstado / initialIdProducto
+        initialActivo: isActivo,
+        initialImageUrl: existingImage.isNotEmpty ? existingImage : null,
       ),
     );
 
     if (res == null) return;
 
     try {
+      String imageUrl = existingImage;
+      if (res.pickedImageBytes != null) {
+        imageUrl = await _uploadBannerImage(res.pickedImageBytes!, docId);
+      }
       await controller.actualizarBanner(
         docId: docId,
         titulo: res.titulo,
         subtitulo: res.subtitulo,
-        imagen: res.imagen,
-        estado: res.estado,
-        idproducto: res.idproducto,
+        imagen: imageUrl,
+        estado: res.activo ? 'ACTIVO' : 'INACTIVO',
+        idproducto: (data['idproducto'] ?? '').toString(),
       );
 
       if (mounted) {
@@ -133,6 +148,35 @@ class _BannersPageState extends State<BannersPage> {
           ),
         );
       }
+    }
+  }
+
+  // Banners con cambio de estado en curso (evita dobles toques)
+  final Set<String> _togglingIds = {};
+
+  Future<void> _toggleEstado(String docId, bool activo) async {
+    setState(() => _togglingIds.add(docId));
+    try {
+      await controller.cambiarEstado(docId, activo);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(activo ? 'Banner activado' : 'Banner desactivado'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al cambiar estado: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _togglingIds.remove(docId));
     }
   }
 
@@ -173,13 +217,18 @@ class _BannersPageState extends State<BannersPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final isNarrow = c.maxWidth < 640;
+    return LayoutBuilder(
+      builder: (context, c) {
+        final w = c.maxWidth;
+        final compact = w < 720;
+        final isNarrow = w < 640;
 
-          return Column(
+        return Scaffold(
+          backgroundColor: Colors.transparent,
+          floatingActionButton: null,
+          body: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // ================= HEADER =================
@@ -208,23 +257,25 @@ class _BannersPageState extends State<BannersPage> {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          width: 54,
-                          height: 54,
-                          decoration: BoxDecoration(
-                            color: Palette.white.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: Palette.white.withValues(alpha: 0.35),
+                        if (!compact) ...[
+                          Container(
+                            width: 54,
+                            height: 54,
+                            decoration: BoxDecoration(
+                              color: Palette.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: Palette.white.withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.campaign_rounded,
+                              color: Palette.white,
+                              size: 28,
                             ),
                           ),
-                          child: const Icon(
-                            Icons.campaign_rounded, // banners
-                            color: Palette.white,
-                            size: 28,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
+                          const SizedBox(width: 12),
+                        ],
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -232,7 +283,7 @@ class _BannersPageState extends State<BannersPage> {
                               Text(
                                 'Gestión de Banners',
                                 style: TextStyle(
-                                  fontSize: isNarrow ? 18 : 22,
+                                  fontSize: isNarrow ? 19 : 23,
                                   fontWeight: FontWeight.w900,
                                   color: Palette.white,
                                 ),
@@ -241,7 +292,7 @@ class _BannersPageState extends State<BannersPage> {
                               Text(
                                 'Crea y administra banners promocionales',
                                 style: TextStyle(
-                                  fontSize: isNarrow ? 12 : 13,
+                                  fontSize: isNarrow ? 14 : 14.5,
                                   color: Palette.white.withValues(alpha: 0.92),
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -250,26 +301,20 @@ class _BannersPageState extends State<BannersPage> {
                           ),
                         ),
                         const SizedBox(width: 12),
-                        SizedBox(
-                          width: isNarrow ? 140 : null,
-                          child: ElevatedButton.icon(
-                            onPressed: _openAddDialog,
-                            icon: const Icon(Icons.add_rounded),
-                            label: Text(isNarrow ? 'Agregar' : 'Agregar banner'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Palette.white.withValues(alpha: 0.18),
-                              foregroundColor: Palette.white,
-                              elevation: 0,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                side: BorderSide(
-                                  color: Palette.white, width: 2,
-                                ),
-                              ),
-                              textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                        ElevatedButton.icon(
+                          onPressed: _openAddDialog,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(compact ? 'Agregar' : 'Agregar banner'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: compact ? Palette.white : Palette.white.withValues(alpha: 0.18),
+                            foregroundColor: compact ? Palette.primary : Palette.white,
+                            elevation: 0,
+                            padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 16, vertical: compact ? 10 : 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(compact ? 999 : 14),
+                              side: compact ? BorderSide.none : const BorderSide(color: Palette.white, width: 2),
                             ),
+                            textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
                           ),
                         ),
                       ],
@@ -303,7 +348,7 @@ class _BannersPageState extends State<BannersPage> {
                             child: TextField(
                               controller: controller.searchCtrl,
                               decoration: InputDecoration(
-                                hintText: 'Buscar por título, subtítulo o idproducto…',
+                                hintText: 'Buscar por título o subtítulo',
                                 border: InputBorder.none,
                                 hintStyle: TextStyle(
                                   color: Palette.ink.withValues(alpha: 0.35),
@@ -352,7 +397,7 @@ class _BannersPageState extends State<BannersPage> {
               // ================= GRID =================
               Expanded(
                 child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: _bannersStream(),
+                  stream: _bannersStream,
                   builder: (context, snapshot) {
                     if (snapshot.hasError) {
                       return BannerErrorBox(
@@ -374,14 +419,7 @@ class _BannersPageState extends State<BannersPage> {
                       );
                     }
 
-                    final totalPages = pageCountFor(items.length, _pageSize);
-                    final page = _page.clamp(0, totalPages - 1);
-                    final pageItems = paginate(items, page, _pageSize);
-
-                    return Column(
-                      children: [
-                        Expanded(
-                          child: Container(
+                    return Container(
                       decoration: BoxDecoration(
                         color: Palette.white,
                         borderRadius: BorderRadius.circular(18),
@@ -408,11 +446,11 @@ class _BannersPageState extends State<BannersPage> {
                                       maxCrossAxisExtent: 520,
                                       crossAxisSpacing: 14,
                                       mainAxisSpacing: 14,
-                                      childAspectRatio: 2.65,
+                                      mainAxisExtent: 220,
                                     ),
-                              itemCount: pageItems.length,
+                              itemCount: items.length,
                               itemBuilder: (_, i) {
-                                final r = pageItems[i];
+                                final r = items[i];
                                 final docId = r['docId'] as String;
                                 final titulo = (r['titulo'] ?? '').toString();
 
@@ -426,34 +464,25 @@ class _BannersPageState extends State<BannersPage> {
                                     data: r,
                                   ),
                                   onDelete: () => _deleteBanner(docId, titulo),
+                                  onToggleEstado: _togglingIds.contains(docId)
+                                      ? null
+                                      : (v) => _toggleEstado(docId, v),
                                 );
                               },
                             );
                           },
                         ),
                       ),
-                          ),
-                        ),
-                        if (items.length > _pageSize)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10, bottom: 4),
-                            child: PaginationBar(
-                              currentPage: page,
-                              totalItems: items.length,
-                              pageSize: _pageSize,
-                              itemLabel: 'banners',
-                              onPageChanged: (p) => setState(() => _page = p),
-                            ),
-                          ),
-                      ],
                     );
                   },
                 ),
               ),
             ],
-          );
-        },
-      ),
-    );
+          ),
+        ),
+      );
+    },
+  );
   }
 }
+

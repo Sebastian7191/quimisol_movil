@@ -684,31 +684,13 @@ class _HomeClienteState extends State<HomeCliente> {
                             );
                             if (!exists) _selectedCategoriaId = 'Todos';
 
-                            return Center(
-                              child: Wrap(
-                                alignment: WrapAlignment.center,
-                                runAlignment: WrapAlignment.center,
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: List.generate(categorias.length, (
-                                  index,
-                                ) {
-                                  final cat = categorias[index];
-                                  final selected =
-                                      cat.id == _selectedCategoriaId;
-
-                                  return GestureDetector(
-                                    onTap: () => setState(() {
-                                      _selectedCategoriaId = cat.id;
-                                      _currentPage = 0;
-                                    }),
-                                    child: _CategoryPill(
-                                      label: cat.nombre,
-                                      selected: selected,
-                                    ),
-                                  );
-                                }),
-                              ),
+                            return _CategoriasCarrusel(
+                              categorias: categorias,
+                              selectedId: _selectedCategoriaId,
+                              onSelect: (id) => setState(() {
+                                _selectedCategoriaId = id;
+                                _currentPage = 0;
+                              }),
                             );
                           },
                         ),
@@ -1902,6 +1884,71 @@ class _Dot extends StatelessWidget {
 }
 
 /* ---------------- RESTO (chips + cards) ---------------- */
+
+/// Categorías en 2 filas que se deslizan en horizontal.
+class _CategoriasCarrusel extends StatelessWidget {
+  const _CategoriasCarrusel({
+    required this.categorias,
+    required this.selectedId,
+    required this.onSelect,
+  });
+
+  final List<CategoryModel> categorias;
+  final String selectedId;
+  final ValueChanged<String> onSelect;
+
+  static const double _gap = 8;
+
+  /// Reparte las categorías en 2 filas de ancho parecido (por largo del texto).
+  List<List<CategoryModel>> _filas() {
+    final filas = [<CategoryModel>[], <CategoryModel>[]];
+    final anchos = [0.0, 0.0];
+    for (final c in categorias) {
+      final i = anchos[0] <= anchos[1] ? 0 : 1;
+      filas[i].add(c);
+      anchos[i] += c.nombre.length * 7.5 + 24 + _gap;
+    }
+    return filas;
+  }
+
+  Widget _fila(List<CategoryModel> fila) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final c in fila)
+            Padding(
+              padding: const EdgeInsets.only(right: _gap),
+              child: GestureDetector(
+                onTap: () => onSelect(c.id),
+                child: _CategoryPill(
+                  label: c.nombre,
+                  selected: c.id == selectedId,
+                ),
+              ),
+            ),
+        ],
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final filas = _filas();
+    return SizedBox(
+      height: 96,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _fila(filas[0]),
+            const SizedBox(height: _gap),
+            _fila(filas[1]),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
 class _CategoryPill extends StatelessWidget {
   const _CategoryPill({required this.label, required this.selected});

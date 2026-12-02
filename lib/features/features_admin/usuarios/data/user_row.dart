@@ -1,3 +1,5 @@
+import 'package:quimisol_movil/core/utils/user_name_resolver.dart';
+
 class UserRow {
   final String uid;
   final String name;
@@ -5,6 +7,7 @@ class UserRow {
   final String photo;
   final String role;
   final String almacenId;
+  final bool baneado;
 
   const UserRow({
     required this.uid,
@@ -13,16 +16,18 @@ class UserRow {
     required this.photo,
     required this.role,
     required this.almacenId,
+    this.baneado = false,
   });
 
   factory UserRow.fromFirestore(String uid, Map<String, dynamic> data) {
     return UserRow(
       uid: uid,
-      name: (data['name'] ?? 'Usuario').toString(),
+      name: UserNameResolver.display(data),
       email: (data['email'] ?? '').toString(),
       photo: (data['photo'] ?? '').toString(),
       role: (data['role'] ?? 'cliente').toString().toLowerCase(),
       almacenId: (data['almacenId'] ?? '').toString(),
+      baneado: data['baneado'] == true,
     );
   }
 }

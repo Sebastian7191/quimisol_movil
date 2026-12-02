@@ -7,17 +7,23 @@ import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:quimisol_movil/shared/models/app_user.dart';
 import 'package:quimisol_movil/core/services/session/session_service.dart';
+import 'package:quimisol_movil/core/services/session/web_session_service.dart';
 
 class UserStore {
   final fb.FirebaseAuth _auth = fb.FirebaseAuth.instance;
   final FirebaseFirestore _db = FirebaseFirestore.instance;
   final _session = SessionService();
+  final _webSession = WebSessionService();
 
   final ValueNotifier<AppUser?> user = ValueNotifier<AppUser?>(null);
 
   bool _wasKicked = false;
   bool get wasKicked => _wasKicked;
   void resetKicked() => _wasKicked = false;
+
+  bool _wasBanned = false;
+  bool get wasBanned => _wasBanned;
+  void resetBanned() => _wasBanned = false;
 
   StreamSubscription<fb.User?>? _authSub;
   StreamSubscription? _kickSub;
@@ -28,7 +34,10 @@ class UserStore {
 
   UserStore() {
     _authSub = _auth.authStateChanges().listen(_onAuthChanged);
-    _kickSub = _session.sessionInvalidated.listen((_) => _handleSessionKicked());
+    _kickSub = (kIsWeb
+            ? _webSession.sessionInvalidated
+            : _session.sessionInvalidated)
+        .listen((_) => _handleSessionKicked());
   }
 
   Future<void> _onAuthChanged(fb.User? fbUser) async {
@@ -38,10 +47,17 @@ class UserStore {
 
     if (fbUser == null) {
       user.value = null;
+      if (kIsWeb) await _webSession.stopListening();
       return;
     }
 
-    await _session.startSession(fbUser.uid);
+    if (kIsWeb) {
+      // 🌐 Web (flujo dev_web): el login registra la sesión; aquí solo se
+      // reanuda la escucha al reabrir.
+      await _webSession.resumeListening(fbUser.uid);
+    } else {
+      await _session.startSession(fbUser.uid);
+    }
 
     _userDocSub = _db
         .collection('usuarios')
@@ -50,6 +66,13 @@ class UserStore {
         .listen((doc) {
       if (!doc.exists) {
         user.value = null;
+        return;
+      }
+
+      // Baneado desde el panel admin: se cierra la sesión al instante
+      // (la cuenta ya está deshabilitada en Firebase Auth).
+      if (doc.data()?['baneado'] == true) {
+        _handleBanned();
         return;
       }
 
@@ -83,8 +106,25 @@ class UserStore {
   }
 
   Future<void> _handleSessionKicked() async {
-    await _session.stopListening();
+    if (kIsWeb) {
+      await _webSession.stopListening();
+    } else {
+      await _session.stopListening();
+    }
     _wasKicked = true;
+    await _auth.signOut();
+    Modular.to.navigate('/auth/login');
+  }
+
+  Future<void> _handleBanned() async {
+    _userDocSub?.cancel();
+    _userDocSub = null;
+    if (kIsWeb) {
+      await _webSession.stopSession();
+    } else {
+      await _session.stopListening();
+    }
+    _wasBanned = true;
     await _auth.signOut();
     Modular.to.navigate('/auth/login');
   }

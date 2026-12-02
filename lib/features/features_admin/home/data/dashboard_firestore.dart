@@ -9,6 +9,7 @@ class DashboardFirestore {
     DateTime? from,
     String? estado,
     String? departamento,
+    String? almacenId,
   }) {
     Query<Map<String, dynamic>> q = _db.collection('pedidos');
 
@@ -17,6 +18,9 @@ class DashboardFirestore {
     }
     if (departamento != null) {
       q = q.where('departamento', isEqualTo: departamento);
+    }
+    if (almacenId != null) {
+      q = q.where('almacenId', isEqualTo: almacenId);
     }
 
     // Estado: tu BD guarda "En camino" con mayúsculas.
@@ -57,20 +61,6 @@ class DashboardFirestore {
 
   Stream<QuerySnapshot<Map<String, dynamic>>> bannersStream() =>
       _db.collection('banners').snapshots();
-
-  /// Km por repartidor y día (ver KilometrajeService). `fecha` es
-  /// "yyyy-MM-dd", así que el rango se filtra comparando texto.
-  Stream<QuerySnapshot<Map<String, dynamic>>> kmDiarioStream({
-    DateTime? from,
-  }) {
-    Query<Map<String, dynamic>> q = _db.collection('repartidores_km_diario');
-    if (from != null) {
-      String two(int n) => n.toString().padLeft(2, '0');
-      final key = '${from.year}-${two(from.month)}-${two(from.day)}';
-      q = q.where('fecha', isGreaterThanOrEqualTo: key);
-    }
-    return q.snapshots();
-  }
 
   static String _prettyEstado(String raw) {
     final e = raw.trim().toLowerCase();

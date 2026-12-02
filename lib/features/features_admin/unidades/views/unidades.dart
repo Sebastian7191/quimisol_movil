@@ -1,10 +1,10 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/shared/dialogs/delete_dialog.dart';
-import 'package:quimisol_movil/shared/widgets/header_add_button.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
+import 'package:quimisol_movil/shared/widgets/admin_action_button.dart';
+import 'package:quimisol_movil/shared/widgets/admin_pagination_bar.dart';
 
 import '../controllers/unidades_controller.dart';
 
@@ -23,39 +23,15 @@ class UnidadesPage extends StatefulWidget {
 
 class _UnidadesPageState extends State<UnidadesPage> {
   final controller = UnidadesController();
-
-  // Paginación para no deslizar infinitamente la lista de unidades.
-  static const int _pageSize = 8;
-  int _page = 0;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedUnidadesStream;
+  int _currentPage = 0;
+  static const int _pageSize = 10;
 
   @override
   void initState() {
     super.initState();
-    controller.searchCtrl.addListener(() => setState(() => _page = 0));
-  }
-
-  /// Envuelve la lista/tabla con la barra de paginación inferior.
-  Widget _withPager({
-    required Widget content,
-    required int total,
-    required int page,
-  }) {
-    return Column(
-      children: [
-        Expanded(child: content),
-        if (total > _pageSize)
-          Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 4),
-            child: PaginationBar(
-              currentPage: page,
-              totalItems: total,
-              pageSize: _pageSize,
-              itemLabel: 'unidades',
-              onPageChanged: (p) => setState(() => _page = p),
-            ),
-          ),
-      ],
-    );
+    _cachedUnidadesStream = controller.unidadesStream();
+    controller.searchCtrl.addListener(() => setState(() => _currentPage = 0));
   }
 
   @override
@@ -63,9 +39,6 @@ class _UnidadesPageState extends State<UnidadesPage> {
     controller.dispose();
     super.dispose();
   }
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _unidadesStream() =>
-      controller.unidadesStream();
 
   Future<void> _openAddDialog() async {
     final res = await showDialog<UnidadFormResult>(
@@ -185,8 +158,8 @@ class _UnidadesPageState extends State<UnidadesPage> {
         return Scaffold(
           backgroundColor: Palette.card,
 
-          // El botón "Agregar" vive en el encabezado (también en móvil),
-          // así no tapa la barra de paginación.
+          floatingActionButton: null,
+
           body: SafeArea(
             child: Padding(
               padding: EdgeInsets.all(w < 420 ? 14 : 20),
@@ -202,7 +175,7 @@ class _UnidadesPageState extends State<UnidadesPage> {
 
                   Expanded(
                     child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: _unidadesStream(),
+                      stream: _cachedUnidadesStream,
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
                           return UnidadesErrorBox(
@@ -224,146 +197,161 @@ class _UnidadesPageState extends State<UnidadesPage> {
                           );
                         }
 
-                        final totalPages =
-                            pageCountFor(filtered.length, _pageSize);
-                        final page = _page.clamp(0, totalPages - 1);
-                        final pageItems =
-                            paginate(filtered, page, _pageSize);
+                        final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 99999);
+                        final page = _currentPage.clamp(0, totalPages - 1);
+                        final pageItems = filtered.skip(page * _pageSize).take(_pageSize).toList();
 
-                        // ✅ MOBILE: cards (mejor UX)
+                        final paginationBar = AdminPaginationBar(
+                          currentPage: page,
+                          totalItems: filtered.length,
+                          pageSize: _pageSize,
+                          onPrev: page > 0 ? () => setState(() => _currentPage = page - 1) : null,
+                          onNext: (page + 1) * _pageSize < filtered.length ? () => setState(() => _currentPage = page + 1) : null,
+                        );
+
+                        // ✅ MOBILE: cards
                         if (isMobile) {
-                          return _withPager(
-                            total: filtered.length,
-                            page: page,
-                            content: ListView.separated(
-                            padding: const EdgeInsets.only(bottom: 96),
-                            itemCount: pageItems.length,
-                            separatorBuilder: (_, __) => const SizedBox(height: 10),
-                            itemBuilder: (_, i) {
-                              final r = pageItems[i];
-                              final id = (r['id'] ?? '').toString();
-                              final nombre = (r['nombre'] ?? '').toString();
-                              final abrev = (r['abreviatura'] ?? '').toString();
-                              final desc = (r['descripcion'] ?? '').toString();
-
-                              return _UnidadCardMobile(
-                                nombre: nombre,
-                                abreviatura: abrev,
-                                descripcion: desc,
-                                onEdit: () => _openEditDialog(
-                                  id: id,
-                                  data: {
-                                    'nombre': nombre,
-                                    'abreviatura': abrev,
-                                    'descripcion': desc,
-                                  },
-                                ),
-                                onDelete: () => _deleteUnidad(id, nombre),
-                              );
-                            },
-                          ),
-                          );
-                        }
-
-                        // ✅ DESKTOP: DataTable
-                        return _withPager(
-                          total: filtered.length,
-                          page: page,
-                          content: Container(
-                          decoration: BoxDecoration(
-                            color: Palette.white,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: Palette.button.withValues(alpha: 0.35),
-                            ),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(18),
-                            child: SingleChildScrollView(
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: DataTable(
-                                  headingRowHeight: 52,
-                                  dataRowMinHeight: 56,
-                                  dataRowMaxHeight: 72,
-                                  columnSpacing: 18,
-                                  headingTextStyle: const TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    color: Palette.ink,
-                                  ),
-                                  columns: const [
-                                    DataColumn(label: Text('Nombre')),
-                                    DataColumn(label: Text('Abrev.')),
-                                    DataColumn(label: Text('Descripción')),
-                                    DataColumn(label: Text('Acciones')),
-                                  ],
-                                  rows: pageItems.map((r) {
+                          return Column(
+                            children: [
+                              Expanded(
+                                child: ListView.separated(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  itemCount: pageItems.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 10),
+                                  itemBuilder: (_, i) {
+                                    final r = pageItems[i];
                                     final id = (r['id'] ?? '').toString();
                                     final nombre = (r['nombre'] ?? '').toString();
                                     final abrev = (r['abreviatura'] ?? '').toString();
                                     final desc = (r['descripcion'] ?? '').toString();
 
-                                    return DataRow(
-                                      cells: [
-                                        DataCell(
-                                          Text(
-                                            nombre.isEmpty ? '-' : nombre,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
+                                    return _UnidadCardMobile(
+                                      nombre: nombre,
+                                      abreviatura: abrev,
+                                      descripcion: desc,
+                                      onEdit: () => _openEditDialog(
+                                        id: id,
+                                        data: {
+                                          'nombre': nombre,
+                                          'abreviatura': abrev,
+                                          'descripcion': desc,
+                                        },
+                                      ),
+                                      onDelete: () => _deleteUnidad(id, nombre),
+                                    );
+                                  },
+                                ),
+                              ),
+                              paginationBar,
+                            ],
+                          );
+                        }
+
+                        // ✅ DESKTOP: DataTable
+                        return Column(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Palette.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: Palette.button.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: SingleChildScrollView(
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: DataTable(
+                                        headingRowHeight: 58,
+                                        dataRowMinHeight: 62,
+                                        dataRowMaxHeight: 80,
+                                        columnSpacing: 18,
+                                        headingTextStyle: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 16.5,
+                                          color: Palette.ink,
                                         ),
-                                        DataCell(Text(abrev.isEmpty ? '-' : abrev)),
-                                        DataCell(
-                                          SizedBox(
-                                            width: 420,
-                                            child: Text(
-                                              desc.isEmpty ? '-' : desc,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: Palette.ink.withValues(alpha: 0.85),
-                                              ),
-                                            ),
-                                          ),
+                                        dataTextStyle: const TextStyle(
+                                          fontSize: 16.5,
+                                          color: Palette.ink,
                                         ),
-                                        DataCell(
-                                          Row(
-                                            children: [
-                                              IconButton(
-                                                tooltip: 'Editar',
-                                                onPressed: () => _openEditDialog(
-                                                  id: id,
-                                                  data: {
-                                                    'nombre': nombre,
-                                                    'abreviatura': abrev,
-                                                    'descripcion': desc,
-                                                  },
-                                                ),
-                                                icon: const Icon(
-                                                  Icons.edit_rounded,
-                                                  color: Palette.primary,
+                                        columns: const [
+                                          DataColumn(label: Text('Nombre')),
+                                          DataColumn(label: Text('Abreviatura')),
+                                          DataColumn(label: Text('Descripción')),
+                                          DataColumn(label: Text('Acciones')),
+                                        ],
+                                        rows: pageItems.map((r) {
+                                          final id = (r['id'] ?? '').toString();
+                                          final nombre = (r['nombre'] ?? '').toString();
+                                          final abrev = (r['abreviatura'] ?? '').toString();
+                                          final desc = (r['descripcion'] ?? '').toString();
+
+                                          return DataRow(
+                                            cells: [
+                                              DataCell(
+                                                Text(
+                                                  nombre.isEmpty ? '-' : nombre,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
                                                 ),
                                               ),
-                                              IconButton(
-                                                tooltip: 'Eliminar',
-                                                onPressed: () => _deleteUnidad(id, nombre),
-                                                icon: Icon(
-                                                  Icons.delete_outline_rounded,
-                                                  color: Palette.statsDanger.withValues(alpha: 0.95),
+                                              DataCell(Text(abrev.isEmpty ? '-' : abrev)),
+                                              DataCell(
+                                                SizedBox(
+                                                  width: 420,
+                                                  child: Text(
+                                                    desc.isEmpty ? '-' : desc,
+                                                    maxLines: 2,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: Palette.ink.withValues(alpha: 0.85),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              DataCell(
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    AdminActionButton(
+                                                      icon: Icons.edit_rounded,
+                                                      color: Palette.primary,
+                                                      tooltip: 'Editar',
+                                                      onTap: () => _openEditDialog(
+                                                        id: id,
+                                                        data: {
+                                                          'nombre': nombre,
+                                                          'abreviatura': abrev,
+                                                          'descripcion': desc,
+                                                        },
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    AdminActionButton(
+                                                      icon: Icons.delete_outline_rounded,
+                                                      color: Palette.statsDanger,
+                                                      tooltip: 'Eliminar',
+                                                      onTap: () => _deleteUnidad(id, nombre),
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
                                             ],
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  }).toList(),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          ),
+                            paginationBar,
+                          ],
                         );
                       },
                     ),
@@ -420,6 +408,25 @@ class _HeaderUnidades extends StatelessWidget {
         children: [
           Row(
             children: [
+              if (!compact) ...[
+                Container(
+                  width: 54,
+                  height: 54,
+                  decoration: BoxDecoration(
+                    color: Palette.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Palette.white.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.straighten_rounded,
+                    color: Palette.white,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 12),
+              ],
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -429,7 +436,7 @@ class _HeaderUnidades extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: compact ? 18 : 22,
+                        fontSize: compact ? 15.5 : 19.5,
                         fontWeight: FontWeight.w900,
                         color: Palette.white,
                       ),
@@ -440,7 +447,7 @@ class _HeaderUnidades extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: compact ? 12 : 13,
+                        fontSize: compact ? 14.5 : 16.5,
                         color: Palette.white.withValues(alpha: 0.92),
                         fontWeight: FontWeight.w600,
                       ),
@@ -448,12 +455,22 @@ class _HeaderUnidades extends StatelessWidget {
                   ],
                 ),
               ),
-
               const SizedBox(width: 12),
-              HeaderAddButton(
-                label: compact ? 'Agregar' : 'Agregar unidad',
-                compact: compact,
-                onTap: onAdd,
+              ElevatedButton.icon(
+                onPressed: onAdd,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(compact ? 'Agregar' : 'Agregar unidad'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: compact ? Palette.white : Palette.white.withValues(alpha: 0.18),
+                  foregroundColor: compact ? Palette.primary : Palette.white,
+                  elevation: 0,
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 16, vertical: compact ? 10 : 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(compact ? 999 : 14),
+                    side: compact ? BorderSide.none : const BorderSide(color: Palette.white, width: 2),
+                  ),
+                  textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
+                ),
               ),
             ],
           ),
@@ -529,6 +546,9 @@ class _HeaderUnidades extends StatelessWidget {
   }
 }
 
+// ===================== BOTÓN PILL (FAB) =====================
+
+
 // ===================== MOBILE CARD =====================
 
 class _UnidadCardMobile extends StatelessWidget {
@@ -594,13 +614,13 @@ class _UnidadCardMobile extends StatelessWidget {
                         style: const TextStyle(
                           fontWeight: FontWeight.w900,
                           color: Palette.ink,
-                          fontSize: 14.5,
+                          fontSize: 18.5,
                         ),
                       ),
                       const SizedBox(height: 4),
                       Row(
                         children: [
-                          _MiniInfoChip(label: 'Abrev.', value: abreviatura.trim().isEmpty ? '-' : abreviatura.trim()),
+                          _MiniInfoChip(label: 'Abreviatura', value: abreviatura.trim().isEmpty ? '-' : abreviatura.trim()),
                         ],
                       ),
                     ],
@@ -618,7 +638,7 @@ class _UnidadCardMobile extends StatelessWidget {
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.78),
                   fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
+                  fontSize: 15.5,
                   height: 1.15,
                 ),
               )
@@ -628,7 +648,7 @@ class _UnidadCardMobile extends StatelessWidget {
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.55),
                   fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
+                  fontSize: 15.5,
                 ),
               ),
 
@@ -637,32 +657,20 @@ class _UnidadCardMobile extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: AdminActionButtonMobile(
+                    icon: Icons.edit_rounded,
+                    color: Palette.primary,
+                    label: 'Editar',
                     onPressed: onEdit,
-                    icon: const Icon(Icons.edit_rounded, size: 18),
-                    label: const Text('Editar'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Palette.primary,
-                      side: BorderSide(color: Palette.primary.withValues(alpha: 0.35)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: AdminActionButtonMobile(
+                    icon: Icons.delete_outline_rounded,
+                    color: Palette.statsDanger,
+                    label: 'Eliminar',
                     onPressed: onDelete,
-                    icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                    label: const Text('Eliminar'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Palette.statsDanger.withValues(alpha: 0.95),
-                      side: BorderSide(color: Palette.statsDanger.withValues(alpha: 0.35)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
                   ),
                 ),
               ],
@@ -697,7 +705,7 @@ class _MiniInfoChip extends StatelessWidget {
             style: TextStyle(
               color: Palette.ink.withValues(alpha: 0.65),
               fontWeight: FontWeight.w900,
-              fontSize: 12,
+              fontSize: 15.5,
             ),
           ),
           Text(
@@ -705,7 +713,7 @@ class _MiniInfoChip extends StatelessWidget {
             style: const TextStyle(
               color: Palette.ink,
               fontWeight: FontWeight.w900,
-              fontSize: 12,
+              fontSize: 15.5,
             ),
           ),
         ],

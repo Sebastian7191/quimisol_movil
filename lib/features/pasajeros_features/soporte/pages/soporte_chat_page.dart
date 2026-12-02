@@ -242,6 +242,9 @@ class _SoporteChatPageState extends State<SoporteChatPage>
           final docs = snapshot.docs.reversed.toList();
 
           final loaded = <_ChatMessage>[];
+          // true solo si la ULTIMA pregunta del bot sigue sin respuesta y no
+          // hubo un cierre de ticket despues; una pregunta vieja del historial
+          // no cuenta.
           bool hasOpenQuestion = false;
 
           for (final doc in docs) {
@@ -252,8 +255,10 @@ class _SoporteChatPageState extends State<SoporteChatPage>
 
             final ts = d['createdAt'];
             String time = _formatNow();
+            DateTime? date;
             if (ts is Timestamp) {
               final dt = ts.toDate();
+              date = dt;
               final hh = dt.hour.toString().padLeft(2, '0');
               final mm = dt.minute.toString().padLeft(2, '0');
               time = '$hh:$mm';
@@ -267,6 +272,7 @@ class _SoporteChatPageState extends State<SoporteChatPage>
                     imagePath: imageUrl,
                     isMine: isMine,
                     time: time,
+                    date: date,
                     isRemoteImage: true,
                   ),
                 );
@@ -280,8 +286,13 @@ class _SoporteChatPageState extends State<SoporteChatPage>
                     metaType == 'open_ticket_question' ||
                     metaType == 'reopen_ticket_question';
 
+                final isTicketClosed = type == 'system' ||
+                    text.contains('marcado como completado');
+
                 if (isAnyBotQuestion) {
                   hasOpenQuestion = true;
+                } else if (metaType == 'open_ticket_answer' || isTicketClosed) {
+                  hasOpenQuestion = false;
                 }
 
                 loaded.add(
@@ -289,6 +300,7 @@ class _SoporteChatPageState extends State<SoporteChatPage>
                     text: text,
                     isMine: isMine,
                     time: time,
+                    date: date,
                     isBotQuestion: isAnyBotQuestion,
                     isBotAnswer: metaType == 'open_ticket_answer',
                   ),
@@ -1034,10 +1046,16 @@ class _SoporteChatPageState extends State<SoporteChatPage>
                             final showYesNo = index == lastBotQIdx &&
                                 _awaitingOpenTicketAnswer &&
                                 !_creatingChat;
+                            final showDate = index == 0 ||
+                                !_isSameDay(
+                                  _messages[index - 1].date,
+                                  msg.date,
+                                );
 
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (showDate) _DateSeparator(date: msg.date),
                                 _MessageBubble(message: msg),
                                 if (showYesNo)
                                   Padding(
@@ -1524,6 +1542,52 @@ class _ChatImageView extends StatelessWidget {
   }
 }
 
+bool _isSameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+class _DateSeparator extends StatelessWidget {
+  final DateTime date;
+
+  const _DateSeparator({required this.date});
+
+  static const _meses = [
+    'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+    'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+  ];
+
+  String _label() {
+    final now = DateTime.now();
+    if (_isSameDay(date, now)) return 'Hoy';
+    if (_isSameDay(date, now.subtract(const Duration(days: 1)))) return 'Ayer';
+    final base = '${date.day} ${_meses[date.month - 1]}';
+    return date.year == now.year ? base : '$base ${date.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: Palette.button.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            _label(),
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: Palette.ink,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 enum _MessageType { text, image }
 
 class _ChatMessage {
@@ -1537,22 +1601,30 @@ class _ChatMessage {
   final bool isBotAnswer;
   final bool isRemoteImage;
 
+  /// Fecha real del mensaje; los mensajes locales (aun sin createdAt) usan
+  /// el momento en que se crean.
+  final DateTime date;
+
   _ChatMessage.text({
     required String this.text,
     required this.isMine,
     required this.time,
+    DateTime? date,
     this.isBotQuestion = false,
     this.isBotAnswer = false,
   }) : imagePath = null,
        type = _MessageType.text,
-       isRemoteImage = false;
+       isRemoteImage = false,
+       date = date ?? DateTime.now();
 
   _ChatMessage.image({
     required String this.imagePath,
     required this.isMine,
     required this.time,
+    DateTime? date,
     this.isRemoteImage = false,
   }) : text = null,
+       date = date ?? DateTime.now(),
        type = _MessageType.image,
        isBotQuestion = false,
        isBotAnswer = false;

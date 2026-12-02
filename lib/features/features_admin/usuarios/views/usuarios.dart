@@ -5,7 +5,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/usuarios/views/widgets/dialog/users_dialog.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
+import 'package:quimisol_movil/shared/widgets/admin_pagination_bar.dart';
 
 import '../controllers/usuarios_controller.dart';
 import '../data/almacen_row.dart';
@@ -24,10 +24,9 @@ class _UsuariosPageState extends State<UsuariosPage>
     with TickerProviderStateMixin {
   final controller = UsuariosController();
   late final AnimationController _bgCtrl;
-
-  // Paginación: evita el scroll infinito mostrando los usuarios por páginas.
-  static const int _pageSize = 8;
-  int _page = 0;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedUsersStream;
+  int _currentPage = 0;
+  static const int _pageSize = 10;
 
   @override
   void initState() {
@@ -38,8 +37,8 @@ class _UsuariosPageState extends State<UsuariosPage>
       duration: const Duration(milliseconds: 2600),
     )..repeat(reverse: true);
 
-    // Al buscar, volvemos a la primera página para no quedar en una vacía.
-    controller.searchCtrl.addListener(() => setState(() => _page = 0));
+    _cachedUsersStream = controller.usersStream();
+    controller.searchCtrl.addListener(() => setState(() => _currentPage = 0));
   }
 
   @override
@@ -48,9 +47,6 @@ class _UsuariosPageState extends State<UsuariosPage>
     controller.dispose();
     super.dispose();
   }
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _usersStream() =>
-      controller.usersStream();
 
   @override
   Widget build(BuildContext context) {
@@ -64,14 +60,11 @@ class _UsuariosPageState extends State<UsuariosPage>
             bgCtrl: _bgCtrl,
             searchCtrl: controller.searchCtrl,
             roleFilter: controller.roleFilter,
-            onRoleFilter: (v) => setState(() {
-              controller.roleFilter = v;
-              _page = 0;
-            }),
+            onRoleFilter: (v) => setState(() { controller.roleFilter = v; _currentPage = 0; }),
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: _usersStream(),
+              stream: _cachedUsersStream,
               builder: (context, snap) {
                 if (snap.hasError) {
                   return Center(
@@ -92,9 +85,9 @@ class _UsuariosPageState extends State<UsuariosPage>
                   controller.roleFilter,
                 );
 
-                final totalPages = pageCountFor(users.length, _pageSize);
-                final page = _page.clamp(0, totalPages - 1);
-                final pageUsers = paginate(users, page, _pageSize);
+                final totalPages = users.isEmpty ? 1 : (users.length / _pageSize).ceil().clamp(1, 99999);
+                final page = _currentPage.clamp(0, totalPages - 1);
+                final pageUsers = users.skip(page * _pageSize).take(_pageSize).toList();
 
                 return Column(
                   children: [
@@ -134,7 +127,7 @@ class _UsuariosPageState extends State<UsuariosPage>
                                 style: TextStyle(
                                   color: ink,
                                   fontWeight: FontWeight.w900,
-                                  fontSize: 12.5,
+                                  fontSize: 16,
                                 ),
                               ),
                             ),
@@ -153,7 +146,7 @@ class _UsuariosPageState extends State<UsuariosPage>
                               role: controller.roleFilter,
                             )
                           : ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                               itemCount: pageUsers.length,
                               itemBuilder: (_, i) {
                                 final u = pageUsers[i];
@@ -171,22 +164,20 @@ class _UsuariosPageState extends State<UsuariosPage>
                                       photoRaw: u.photo,
                                       role: u.role,
                                       almacenId: u.almacenId,
+                                      baneado: u.baneado,
                                     ),
                                   ),
                                 );
                               },
                             ),
                     ),
-                    if (users.length > _pageSize)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                        child: PaginationBar(
-                          currentPage: page,
-                          totalItems: users.length,
-                          pageSize: _pageSize,
-                          itemLabel: 'usuarios',
-                          onPageChanged: (p) => setState(() => _page = p),
-                        ),
+                    if (users.isNotEmpty)
+                      AdminPaginationBar(
+                        currentPage: page,
+                        totalItems: users.length,
+                        pageSize: _pageSize,
+                        onPrev: page > 0 ? () => setState(() => _currentPage = page - 1) : null,
+                        onNext: (page + 1) * _pageSize < users.length ? () => setState(() => _currentPage = page + 1) : null,
                       ),
                   ],
                 );
@@ -281,7 +272,7 @@ class _AnimatedHeader extends StatelessWidget {
                             'Usuarios',
                             style: TextStyle(
                               color: Colors.white,
-                              fontSize: 20,
+                              fontSize: 21,
                               fontWeight: FontWeight.w900,
                               letterSpacing: -0.2,
                             ),
@@ -292,7 +283,7 @@ class _AnimatedHeader extends StatelessWidget {
                             style: TextStyle(
                               color: Colors.white70,
                               fontWeight: FontWeight.w700,
-                              fontSize: 12.5,
+                              fontSize: 14,
                             ),
                           ),
                         ],
@@ -410,7 +401,7 @@ class _RoleFilterMini extends StatelessWidget {
           style: const TextStyle(
             color: Colors.white,
             fontWeight: FontWeight.w900,
-            fontSize: 12.5,
+            fontSize: 14,
           ),
           onChanged: (v) => onChanged(v ?? 'Todos'),
           selectedItemBuilder: (_) => const [
@@ -419,6 +410,7 @@ class _RoleFilterMini extends StatelessWidget {
             Center(child: Text('Cliente')),
             Center(child: Text('Cliente Mayorista')),
             Center(child: Text('Repartidor')),
+            Center(child: Text('Baneados')),
           ],
           items: [
             DropdownMenuItem(
@@ -456,6 +448,16 @@ class _RoleFilterMini extends StatelessWidget {
                 style: TextStyle(color: ink, fontWeight: FontWeight.w900),
               ),
             ),
+            const DropdownMenuItem(
+              value: 'baneados',
+              child: Text(
+                'Baneados',
+                style: TextStyle(
+                  color: Colors.redAccent,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -474,6 +476,7 @@ class _UserCardResponsive extends StatelessWidget {
     required this.photoRaw,
     required this.role,
     required this.almacenId,
+    this.baneado = false,
   });
 
   final UsuariosController controller;
@@ -483,6 +486,7 @@ class _UserCardResponsive extends StatelessWidget {
   final String photoRaw;
   final String role;
   final String almacenId;
+  final bool baneado;
 
   Color _roleColor(String r) {
     switch (r) {
@@ -545,7 +549,12 @@ class _UserCardResponsive extends StatelessWidget {
             decoration: BoxDecoration(
               color: Palette.white,
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: ink.withValues(alpha: .06)),
+              border: Border.all(
+                color: baneado
+                    ? Colors.redAccent.withValues(alpha: .45)
+                    : ink.withValues(alpha: .06),
+                width: baneado ? 1.4 : 1,
+              ),
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: .04),
@@ -574,7 +583,7 @@ class _UserCardResponsive extends StatelessWidget {
                                   style: TextStyle(
                                     color: ink,
                                     fontWeight: FontWeight.w900,
-                                    fontSize: 15.2,
+                                    fontSize: 19,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -585,7 +594,7 @@ class _UserCardResponsive extends StatelessWidget {
                                   style: TextStyle(
                                     color: ink.withValues(alpha: .55),
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 12.5,
+                                    fontSize: 16,
                                   ),
                                 ),
                               ],
@@ -624,12 +633,16 @@ class _UserCardResponsive extends StatelessWidget {
                               style: TextStyle(
                                 color: Palette.ink.withValues(alpha: .75),
                                 fontWeight: FontWeight.w900,
-                                fontSize: 12,
+                                fontSize: 15.5,
                               ),
                             ),
                           ],
                         ),
                       ),
+                      if (baneado) ...[
+                        const SizedBox(height: 6),
+                        const _BannedChip(),
+                      ],
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 10,
@@ -665,7 +678,7 @@ class _UserCardResponsive extends StatelessWidget {
                               style: TextStyle(
                                 color: ink,
                                 fontWeight: FontWeight.w900,
-                                fontSize: 14.8,
+                                fontSize: 19,
                               ),
                             ),
                             const SizedBox(height: 4),
@@ -676,7 +689,7 @@ class _UserCardResponsive extends StatelessWidget {
                               style: TextStyle(
                                 color: ink.withValues(alpha: .55),
                                 fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
+                                fontSize: 16,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -706,12 +719,16 @@ class _UserCardResponsive extends StatelessWidget {
                                     style: TextStyle(
                                       color: Palette.ink.withValues(alpha: .75),
                                       fontWeight: FontWeight.w900,
-                                      fontSize: 12,
+                                      fontSize: 15.5,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
+                            if (baneado) ...[
+                              const SizedBox(height: 6),
+                              const _BannedChip(),
+                            ],
                           ],
                         ),
                       ),
@@ -875,7 +892,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                         style: TextStyle(
                           color: ink,
                           fontWeight: FontWeight.w900,
-                          fontSize: 15.5,
+                          fontSize: 17,
                         ),
                       ),
                     ),
@@ -1043,7 +1060,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                   style: TextStyle(
                     color: ink.withValues(alpha: .65),
                     fontWeight: FontWeight.w900,
-                    fontSize: 12.5,
+                    fontSize: 14,
                   ),
                 ),
               ],
@@ -1117,7 +1134,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                     style: TextStyle(
                       color: ink,
                       fontWeight: FontWeight.w900,
-                      fontSize: 12.5,
+                      fontSize: 15,
                     ),
                   ),
                 ),
@@ -1349,6 +1366,37 @@ class _StaggerInState extends State<_StaggerIn>
   }
 }
 
+class _BannedChip extends StatelessWidget {
+  const _BannedChip();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.redAccent.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.redAccent.withValues(alpha: .30)),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.block_rounded, size: 14, color: Colors.redAccent),
+          SizedBox(width: 6),
+          Text(
+            'Baneado',
+            style: TextStyle(
+              color: Colors.redAccent,
+              fontWeight: FontWeight.w900,
+              fontSize: 15,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _HintPill extends StatelessWidget {
   const _HintPill({required this.text});
   final String text;
@@ -1368,7 +1416,7 @@ class _HintPill extends StatelessWidget {
         style: TextStyle(
           color: ink.withValues(alpha: .55),
           fontWeight: FontWeight.w800,
-          fontSize: 11.5,
+          fontSize: 15.5,
         ),
       ),
     );

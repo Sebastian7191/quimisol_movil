@@ -11,10 +11,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:quimisol_movil/core/config/feature_flags.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/almacenes/views/almacenes.dart';
 import 'package:quimisol_movil/features/features_admin/banners/views/banners.dart';
 import 'package:quimisol_movil/features/features_admin/categorias/views/categorias.dart';
+import 'package:quimisol_movil/features/features_admin/home/views/dashboard_page.dart';
 import 'package:quimisol_movil/features/features_admin/laboratorios/pages/lista_laboratorios.dart';
 import 'package:quimisol_movil/features/features_admin/pagos/pages/pagos.dart';
 import 'package:quimisol_movil/features/features_admin/pedidos/views/pedidos.dart';
@@ -40,6 +42,8 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
   bool _isSuperAdmin = false;
   bool _loadingRole = true;
 
+  List<Widget> _cachedPages = const [];
+
   Timer? _closeTimer;
 
   Color get _main => Palette.button;
@@ -48,21 +52,22 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
   List<_SideItem> get _items {
     final baseItems = <_SideItem>[
       const _SideItem(
+        icon: Icons.dashboard_rounded,
+        label: 'Dashboard',
+        route: '/admin/dashboard',
+      ),
+      const _SideItem(
         icon: Icons.people_alt_rounded,
         label: 'Usuarios',
         route: '/admin/usuarios',
       ),
+      // Todos los admins lo ven; solo el superadmin gestiona (ver _buildPages).
+      const _SideItem(
+        icon: Icons.warehouse_rounded,
+        label: 'Almacenes',
+        route: '/admin/almacenes',
+      ),
     ];
-
-    if (_isSuperAdmin) {
-      baseItems.add(
-        const _SideItem(
-          icon: Icons.warehouse_rounded,
-          label: 'Almacenes',
-          route: '/admin/almacenes',
-        ),
-      );
-    }
 
     baseItems.addAll([
       const _SideItem(
@@ -85,11 +90,12 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
         label: 'Banners',
         route: '/admin/banners',
       ),
-      const _SideItem(
-        icon: Icons.science_rounded,
-        label: 'Laboratorios',
-        route: '/admin/laboratorios',
-      ),
+      if (FeatureFlags.laboratorios)
+        const _SideItem(
+          icon: Icons.science_rounded,
+          label: 'Laboratorios',
+          route: '/admin/laboratorios',
+        ),
       const _SideItem(
         icon: Icons.receipt_long_rounded,
         label: 'Pedidos',
@@ -110,29 +116,27 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
     return baseItems;
   }
 
-  List<Widget> get _pages {
-    final basePages = <Widget>[
+  List<Widget> _buildPages() {
+    final pages = <Widget>[
+      const DashboardPage(),
       const UsuariosPage(),
+      AlmacenesPage(canManage: _isSuperAdmin),
     ];
 
-    if (_isSuperAdmin) {
-      basePages.add(const AlmacenesPage());
-    }
-
-    basePages.addAll([
+    pages.addAll([
       const ProductosPage(),
       const UnidadesPage(),
       const CategoriasPage(),
       const BannersPage(),
-      const LaboratoriosPage(),
+      if (FeatureFlags.laboratorios) const LaboratoriosPage(),
       const PedidosPage(),
     ]);
 
     if (_isSuperAdmin) {
-      basePages.add(const PagosPage());
+      pages.add(const PagosPage());
     }
 
-    return basePages;
+    return pages;
   }
 
   void _cancelCloseTimer() {
@@ -184,11 +188,8 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
   }
 
   void _goTo(int index) {
-    final items = _items;
-    if (index < 0 || index >= items.length) return;
-
+    if (index < 0 || index >= _cachedPages.length) return;
     setState(() => _currentIndex = index);
-    Modular.to.navigate(items[index].route);
   }
 
   Future<void> _loadRole() async {
@@ -200,6 +201,7 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
 
       setState(() {
         _isSuperAdmin = role == 'superadmin';
+        _cachedPages = _buildPages();
         _loadingRole = false;
       });
 
@@ -210,8 +212,8 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
       final isAllowed = allowedRoutes.any((route) => currentPath.startsWith(route));
 
       if (!isAllowed) {
-        Modular.to.navigate('/admin/usuarios');
-        _syncIndexWithPath('/admin/usuarios');
+        Modular.to.navigate('/admin/dashboard');
+        _syncIndexWithPath('/admin/dashboard');
       }
     } catch (_) {
       if (!mounted) return;
@@ -287,8 +289,8 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
       final p = Modular.to.path;
 
       if (p == '/' || p.isEmpty || p == '/admin' || p == '/admin/') {
-        Modular.to.navigate('/admin/usuarios');
-        _syncIndexWithPath('/admin/usuarios');
+        Modular.to.navigate('/admin/dashboard');
+        _syncIndexWithPath('/admin/dashboard');
       } else {
         _syncIndexWithPath(p);
       }
@@ -317,8 +319,7 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
       );
     }
 
-    final pages = _pages;
-    if (_currentIndex >= pages.length) {
+    if (_currentIndex >= _cachedPages.length) {
       _currentIndex = 0;
     }
 
@@ -334,25 +335,25 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
           children: [
             Positioned.fill(
               child: Padding(
-                // ✅ En móvil dejamos espacio arriba para que el botón ☰
-                // flotante (top: 10, ~42px) no tape el header de la página.
-                padding: isMobile
-                    ? const EdgeInsets.fromLTRB(10, 64, 10, 10)
-                    : const EdgeInsets.all(14),
+                padding: EdgeInsets.all(isMobile ? 10 : 14),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(18),
                   child: Container(
                     color: Palette.white,
-                    child: pages[_currentIndex],
+                    child: IndexedStack(
+                      index: _currentIndex,
+                      children: _cachedPages,
+                    ),
                   ),
                 ),
               ),
             ),
-            Positioned(
-              right: isMobile ? 10 : 18,
-              top: isMobile ? 10 : 16,
-              child: const AdminChatFooterPanel(),
-            ),
+            if (!isMobile)
+              const Positioned(
+                left: 18,
+                bottom: 16,
+                child: AdminChatFooterPanel(),
+              ),
           ],
         );
 
@@ -362,8 +363,15 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
             body: SafeArea(
               child: Stack(
                 children: [
-                  Positioned.fill(child: body),
+                  // Reserva espacio para el topbar y muestra el body debajo
+                  Column(
+                    children: [
+                      const SizedBox(height: 62),
+                      Expanded(child: body),
+                    ],
+                  ),
 
+                  // Hamburger — izquierda, flota sobre el contenido
                   Positioned(
                     top: 10,
                     left: 10,
@@ -400,6 +408,14 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
                     ),
                   ),
 
+                  // Soporte — derecha, el panel se expande hacia abajo libre
+                  const Positioned(
+                    top: 10,
+                    right: 10,
+                    child: AdminChatFooterPanel(openDownward: true),
+                  ),
+
+                  // Scrim cuando el sidebar está abierto
                   if (_sidebarOpen)
                     Positioned.fill(
                       child: GestureDetector(
@@ -411,6 +427,7 @@ class _SidebarShellPageState extends State<SidebarShellPage> {
                       ),
                     ),
 
+                  // Sidebar drawer animado
                   AnimatedPositioned(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOutCubic,
@@ -617,7 +634,7 @@ class _SidebarHeader extends StatelessWidget {
                     style: TextStyle(
                       color: Palette.white,
                       fontWeight: FontWeight.w800,
-                      fontSize: 15,
+                      fontSize: 16.5,
                     ),
                   ),
                   SizedBox(height: 2),
@@ -625,7 +642,7 @@ class _SidebarHeader extends StatelessWidget {
                     'Panel de control',
                     style: TextStyle(
                       color: Colors.white70,
-                      fontSize: 12,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -662,8 +679,7 @@ class _SidebarItemTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg =
-        selected ? mainColor.withValues(alpha: 0.22) : Colors.transparent;
+    final bg = selected ? mainColor.withValues(alpha: 0.22) : Colors.transparent;
     final iconColor = selected ? Palette.primary : Palette.ink;
     final textColor = selected ? Palette.primary : Palette.ink;
 
@@ -673,16 +689,12 @@ class _SidebarItemTile extends StatelessWidget {
         color: bg,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: selected
-              ? mainColor.withValues(alpha: 0.5)
-              : Colors.transparent,
+          color: selected ? mainColor.withValues(alpha: 0.5) : Colors.transparent,
         ),
       ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(14),
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
         child: Padding(
           padding: EdgeInsets.symmetric(
             horizontal: open ? 14 : 10,
@@ -700,9 +712,8 @@ class _SidebarItemTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: textColor,
-                      fontWeight:
-                          selected ? FontWeight.w800 : FontWeight.w600,
-                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                      fontSize: 15,
                     ),
                   ),
                 ),
@@ -759,7 +770,7 @@ class _LogoutTile extends StatelessWidget {
                       style: TextStyle(
                         color: Colors.red.shade700,
                         fontWeight: FontWeight.w700,
-                        fontSize: 13.2,
+                        fontSize: 14.7,
                       ),
                     ),
                   ),
@@ -794,7 +805,7 @@ class _SidebarFooter extends StatelessWidget {
             Text(
               'Admin',
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 14,
                 color: Palette.ink.withValues(alpha: 0.7),
                 fontWeight: FontWeight.w600,
               ),

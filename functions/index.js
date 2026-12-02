@@ -2118,3 +2118,210 @@ exports.crearPedido = onCall({ region: "us-central1" }, async (request) => {
   logger.info("Pedido creado", { pedidoId: result.pedidoId, uid });
   return result;
 });
+
+/* =========================================================
+ * 9) BANEO DE CLIENTES
+ *
+ * Banear deshabilita la cuenta en Firebase Auth (no puede iniciar
+ * sesión ni con correo ni con Google), revoca sus sesiones abiertas y
+ * guarda el correo en baneados/{email} para que no pueda volver a
+ * registrarse aunque la cuenta se borre después.
+ * =======================================================*/
+const ROLES_BANEABLES = ["cliente", "cliente_mayorista"];
+
+/**
+ * Verifica que quien llama sea admin o superadmin.
+ *
+ * @param {object} request Request del callable.
+ * @return {Promise<{uid: string, name: string}>} Datos del staff.
+ */
+async function exigirStaff(request) {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Debes iniciar sesión");
+  }
+  const snap = await admin.firestore().collection("usuarios").doc(uid).get();
+  const data = snap.data() || {};
+  const role = String(data.role || "").trim().toLowerCase();
+  if (role !== "admin" && role !== "superadmin") {
+    throw new HttpsError("permission-denied", "No tienes permisos");
+  }
+  return { uid, name: String(data.name || data.nombre || "Admin") };
+}
+
+/**
+ * Normaliza un correo para usarlo como id de documento.
+ *
+ * @param {string} email Correo.
+ * @return {string} Correo en minúsculas y sin espacios.
+ */
+function normalizaEmail(email) {
+  return String(email || "").trim().toLowerCase();
+}
+
+/* Callable: banearUsuario({ uid, motivo }) */
+exports.banearUsuario = onCall({ region: "us-central1" }, async (request) => {
+  const staff = await exigirStaff(request);
+  const uid = String(request.data?.uid || "").trim();
+  const motivo = String(request.data?.motivo || "").trim().slice(0, 300);
+
+  if (!uid) throw new HttpsError("invalid-argument", "Falta el usuario");
+  if (uid === staff.uid) {
+    throw new HttpsError("failed-precondition", "No puedes banearte a ti mismo");
+  }
+
+  const db = admin.firestore();
+  const userRef = db.collection("usuarios").doc(uid);
+  const userSnap = await userRef.get();
+  if (!userSnap.exists) {
+    throw new HttpsError("not-found", "El usuario no existe");
+  }
+
+  const data = userSnap.data() || {};
+  const role = String(data.role || "cliente").trim().toLowerCase();
+  if (!ROLES_BANEABLES.includes(role)) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Solo se puede banear a clientes",
+    );
+  }
+
+  let email = normalizaEmail(data.email);
+  try {
+    const authUser = await admin.auth().getUser(uid);
+    email = normalizaEmail(authUser.email) || email;
+    await admin.auth().updateUser(uid, { disabled: true });
+    await admin.auth().revokeRefreshTokens(uid);
+  } catch (e) {
+    if (e.code !== "auth/user-not-found") throw e;
+  }
+
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  const batch = db.batch();
+  batch.set(
+    userRef,
+    {
+      baneado: true,
+      baneado_motivo: motivo || null,
+      baneado_at: now,
+      baneado_por_uid: staff.uid,
+      baneado_por_nombre: staff.name,
+      fcmTokens: [],
+      updated_at: now,
+    },
+    { merge: true },
+  );
+  if (email) {
+    batch.set(db.collection("baneados").doc(email), {
+      uid,
+      email,
+      motivo: motivo || null,
+      baneado_at: now,
+      baneado_por_uid: staff.uid,
+      baneado_por_nombre: staff.name,
+    });
+  }
+  await batch.commit();
+
+  logger.info("Usuario baneado", { uid, email, por: staff.uid });
+  return { success: true };
+});
+
+/* Callable: desbanearUsuario({ uid }) */
+exports.desbanearUsuario = onCall(
+  { region: "us-central1" },
+  async (request) => {
+    const staff = await exigirStaff(request);
+    const uid = String(request.data?.uid || "").trim();
+    if (!uid) throw new HttpsError("invalid-argument", "Falta el usuario");
+
+    const db = admin.firestore();
+    const userRef = db.collection("usuarios").doc(uid);
+    const userSnap = await userRef.get();
+    const data = userSnap.data() || {};
+
+    let email = normalizaEmail(data.email);
+    try {
+      const authUser = await admin.auth().getUser(uid);
+      email = normalizaEmail(authUser.email) || email;
+      await admin.auth().updateUser(uid, { disabled: false });
+    } catch (e) {
+      if (e.code !== "auth/user-not-found") throw e;
+    }
+
+    const del = admin.firestore.FieldValue.delete();
+    const batch = db.batch();
+    if (userSnap.exists) {
+      batch.set(
+        userRef,
+        {
+          baneado: false,
+          baneado_motivo: del,
+          baneado_at: del,
+          baneado_por_uid: del,
+          baneado_por_nombre: del,
+          updated_at: admin.firestore.FieldValue.serverTimestamp(),
+        },
+        { merge: true },
+      );
+    }
+    if (email) batch.delete(db.collection("baneados").doc(email));
+    await batch.commit();
+
+    logger.info("Usuario desbaneado", { uid, email, por: staff.uid });
+    return { success: true };
+  },
+);
+
+/* Callable: correoBaneado({ email }) → { baneado }
+ * La app lo consulta antes de registrar para mostrar un mensaje claro.
+ * No requiere sesión (el usuario aún no tiene cuenta). */
+exports.correoBaneado = onCall({ region: "us-central1" }, async (request) => {
+  const email = normalizaEmail(request.data?.email);
+  if (!email || !email.includes("@")) return { baneado: false };
+  const snap = await admin.firestore().collection("baneados").doc(email).get();
+  return { baneado: snap.exists };
+});
+
+/* Red de seguridad: si se crea un perfil con un correo baneado (cuenta
+ * borrada y vuelta a registrar, o alguien que se saltó la app), se
+ * deshabilita la cuenta en cuanto aparece. */
+exports.bloquearRegistroBaneado = onDocumentCreated(
+  { document: "usuarios/{uid}", region: "us-central1" },
+  async (event) => {
+    const uid = event.params.uid;
+    let email = normalizaEmail(event.data?.data()?.email);
+    try {
+      email = normalizaEmail((await admin.auth().getUser(uid)).email) || email;
+    } catch (_) {
+      // Sin cuenta en Auth: se usa el correo del perfil.
+    }
+    if (!email) return;
+
+    const db = admin.firestore();
+    const banSnap = await db.collection("baneados").doc(email).get();
+    if (!banSnap.exists) return;
+
+    const ban = banSnap.data() || {};
+    try {
+      await admin.auth().updateUser(uid, { disabled: true });
+      await admin.auth().revokeRefreshTokens(uid);
+    } catch (e) {
+      if (e.code !== "auth/user-not-found") throw e;
+    }
+
+    await event.data.ref.set(
+      {
+        baneado: true,
+        baneado_motivo: ban.motivo || null,
+        baneado_at: admin.firestore.FieldValue.serverTimestamp(),
+        baneado_por_uid: ban.baneado_por_uid || null,
+        baneado_por_nombre: ban.baneado_por_nombre || null,
+      },
+      { merge: true },
+    );
+    await banSnap.ref.set({ uid }, { merge: true });
+
+    logger.warn("Registro con correo baneado bloqueado", { uid, email });
+  },
+);

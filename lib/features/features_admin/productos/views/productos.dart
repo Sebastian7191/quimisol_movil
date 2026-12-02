@@ -3,8 +3,9 @@ import 'package:flutter/material.dart';
 
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/productos/data/producto_dialog_result.dart';
-import 'package:quimisol_movil/shared/widgets/header_add_button.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
+import 'package:quimisol_movil/shared/widgets/admin_pagination_bar.dart';
+
+import 'package:quimisol_movil/shared/widgets/admin_action_button.dart';
 
 import '../controllers/products_controller.dart';
 import '../data/producto_row.dart';
@@ -30,40 +31,31 @@ class _ProductosPageState extends State<ProductosPage> {
   String _search = '';
 
   String _tipo = 'Todos'; // Todos | PRODUCTO | INSUMO
-
-  // Paginación para evitar scroll infinito en la lista/tabla de productos.
-  static const int _pageSize = 8;
-  int _page = 0;
+  int _currentPage = 0;
+  static const int _pageSize = 10;
 
   final controller = ProductosController();
+
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedProductosStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedUnidadesStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedAlmacenesStream;
 
   @override
   void initState() {
     super.initState();
-    _searchCtrl.addListener(
-      () => setState(() {
-        _search = _searchCtrl.text.trim().toLowerCase();
-        _page = 0;
-      }),
-    );
+    _cachedProductosStream = controller.productosStream();
+    _cachedUnidadesStream = controller.unidadesStream();
+    _cachedAlmacenesStream = controller.almacenesStream();
+    _searchCtrl.addListener(() => setState(() {
+          _search = _searchCtrl.text.trim().toLowerCase();
+          _currentPage = 0;
+        }));
   }
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
-  }
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _productosStream() {
-    return controller.productosStream();
-  }
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _unidadesStream() {
-    return controller.unidadesStream();
-  }
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _almacenesStream() {
-    return controller.almacenesStream();
   }
 
   Future<void> _openAddDialog({
@@ -127,7 +119,6 @@ class _ProductosPageState extends State<ProductosPage> {
     required List<AlmacenOption> almacenes,
   }) async {
     final estadoEdicion = await controller.obtenerEstadoEdicion(id);
-    if (!mounted) return;
 
     final res = await showDialog<ProductoDialogResult>(
       context: context,
@@ -273,7 +264,7 @@ class _ProductosPageState extends State<ProductosPage> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _unidadesStream(),
+      stream: _cachedUnidadesStream,
       builder: (context, unidadesSnap) {
         if (unidadesSnap.hasError) {
           return Padding(
@@ -295,7 +286,7 @@ class _ProductosPageState extends State<ProductosPage> {
         }).toList();
 
         return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: _almacenesStream(),
+          stream: _cachedAlmacenesStream,
           builder: (context, almacenesSnap) {
             if (almacenesSnap.hasError) {
               return Padding(
@@ -332,116 +323,87 @@ class _ProductosPageState extends State<ProductosPage> {
                 return Scaffold(
                   backgroundColor: Palette.card,
 
-                  // El botón "Agregar" vive en el encabezado (también en móvil),
-                  // así no tapa la barra de paginación.
-                  body: SafeArea(
-                    child: CustomScrollView(
-                      slivers: [
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            w < 420 ? 14 : 20,
-                            w < 420 ? 14 : 20,
-                            w < 420 ? 14 : 20,
-                            0,
-                          ),
-                          sliver: SliverToBoxAdapter(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                _HeaderProductos(
-                                  compact: compact,
-                                  canAdd: canAdd,
-                                  onAdd: () => _openAddDialog(
-                                    unidades: unidades,
-                                    almacenes: almacenes,
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                _SearchBarProductos(controller: _searchCtrl),
-                                const SizedBox(height: 12),
-                                SizedBox(
-                                  height: 44,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount: const [
-                                      'Todos',
-                                      'PRODUCTO',
-                                      'INSUMO',
-                                    ].length,
-                                    separatorBuilder: (_, __) =>
-                                        const SizedBox(width: 10),
-                                    itemBuilder: (_, i) {
-                                      final t = const [
-                                        'Todos',
-                                        'PRODUCTO',
-                                        'INSUMO',
-                                      ][i];
-                                      final selected = _tipo == t;
+                  floatingActionButton: null,
 
-                                      return ChoiceChip(
-                                        label: Text(t == 'Todos' ? 'Todos' : t),
-                                        selected: selected,
-                                        selectedColor:
-                                            Palette.primary.withValues(
-                                          alpha: 0.18,
-                                        ),
-                                        backgroundColor: Palette.white,
-                                        side: BorderSide(
-                                          color: selected
-                                              ? Palette.primary.withValues(
-                                                  alpha: 0.55,
-                                                )
-                                              : Palette.button.withValues(
-                                                  alpha: 0.35,
-                                                ),
-                                        ),
-                                        labelStyle: TextStyle(
-                                          color: Palette.ink.withValues(
-                                            alpha: selected ? 1 : 0.9,
-                                          ),
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                        onSelected: (_) => setState(() {
-                                          _tipo = t;
-                                          _page = 0;
-                                        }),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                              ],
+                  body: SafeArea(
+                    child: Padding(
+                      padding: EdgeInsets.all(w < 420 ? 14 : 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _HeaderProductos(
+                            compact: compact,
+                            canAdd: canAdd,
+                            onAdd: () => _openAddDialog(
+                              unidades: unidades,
+                              almacenes: almacenes,
                             ),
                           ),
-                        ),
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(
-                            w < 420 ? 14 : 20,
-                            0,
-                            w < 420 ? 14 : 20,
-                            w < 420 ? 14 : 20,
+                          const SizedBox(height: 12),
+                          _SearchBarProductos(controller: _searchCtrl),
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 44,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: const [
+                                'Todos',
+                                'PRODUCTO',
+                                'INSUMO',
+                              ].length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 10),
+                              itemBuilder: (_, i) {
+                                final t = const [
+                                  'Todos',
+                                  'PRODUCTO',
+                                  'INSUMO',
+                                ][i];
+                                final selected = _tipo == t;
+
+                                return ChoiceChip(
+                                  label: Text(t == 'Todos' ? 'Todos' : t),
+                                  selected: selected,
+                                  selectedColor: Palette.primary.withValues(
+                                    alpha: 0.18,
+                                  ),
+                                  backgroundColor: Palette.white,
+                                  side: BorderSide(
+                                    color: selected
+                                        ? Palette.primary.withValues(
+                                            alpha: 0.55,
+                                          )
+                                        : Palette.button.withValues(
+                                            alpha: 0.35,
+                                          ),
+                                  ),
+                                  labelStyle: TextStyle(
+                                    color: Palette.ink.withValues(
+                                      alpha: selected ? 1 : 0.9,
+                                    ),
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                  onSelected: (_) => setState(() { _tipo = t; _currentPage = 0; }),
+                                );
+                              },
+                            ),
                           ),
-                          sliver: SliverToBoxAdapter(
+                          const SizedBox(height: 16),
+                          Expanded(
                             child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                              stream: _productosStream(),
+                              stream: _cachedProductosStream,
                               builder: (context, snapshot) {
                                 if (snapshot.hasError) {
-                                  return SizedBox(
-                                    height: 320,
-                                    child: ErrorBox(
-                                      message:
-                                          'Error al cargar productos: ${snapshot.error}',
-                                    ),
+                                  return ErrorBox(
+                                    message:
+                                        'Error al cargar productos: ${snapshot.error}',
                                   );
                                 }
 
                                 if (snapshot.connectionState ==
                                     ConnectionState.waiting) {
-                                  return const SizedBox(
-                                    height: 320,
-                                    child: LoadingTable(
-                                      icon: Icons.inventory_2_rounded,
-                                    ),
+                                  return const LoadingTable(
+                                    icon: Icons.inventory_2_rounded,
                                   );
                                 }
 
@@ -466,292 +428,230 @@ class _ProductosPageState extends State<ProductosPage> {
                                 );
 
                                 if (filtered.isEmpty) {
-                                  return const SizedBox(
-                                    height: 320,
-                                    child: EmptyBox(
-                                      title: 'No hay productos',
-                                      subtitle:
-                                          'Agrega un producto o ajusta tus filtros.',
-                                      icon: Icons.inventory_2_rounded,
-                                    ),
+                                  return const EmptyBox(
+                                    title: 'No hay productos',
+                                    subtitle:
+                                        'Agrega un producto o ajusta tus filtros.',
+                                    icon: Icons.inventory_2_rounded,
                                   );
                                 }
 
-                                final totalPages =
-                                    pageCountFor(filtered.length, _pageSize);
-                                final page = _page.clamp(0, totalPages - 1);
-                                final pageItems =
-                                    paginate(filtered, page, _pageSize);
+                                final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 99999);
+                                final page = _currentPage.clamp(0, totalPages - 1);
+                                final pageItems = filtered.skip(page * _pageSize).take(_pageSize).toList();
+
+                                final paginationBar = AdminPaginationBar(
+                                  currentPage: page,
+                                  totalItems: filtered.length,
+                                  pageSize: _pageSize,
+                                  onPrev: page > 0 ? () => setState(() => _currentPage = page - 1) : null,
+                                  onNext: (page + 1) * _pageSize < filtered.length ? () => setState(() => _currentPage = page + 1) : null,
+                                );
 
                                 if (isMobile) {
                                   return Column(
                                     children: [
-                                      ListView.separated(
-                                    shrinkWrap: true,
-                                    physics:
-                                        const NeverScrollableScrollPhysics(),
-                                    padding: EdgeInsets.zero,
-                                    itemCount: pageItems.length,
-                                    separatorBuilder: (_, __) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (_, i) {
-                                      final p = pageItems[i];
+                                      Expanded(
+                                        child: ListView.separated(
+                                          padding: const EdgeInsets.only(bottom: 8),
+                                          itemCount: pageItems.length,
+                                          separatorBuilder: (_, __) =>
+                                              const SizedBox(height: 10),
+                                          itemBuilder: (_, i) {
+                                            final p = pageItems[i];
+                                            final id = p.id;
+                                            final nombre = p.nombre;
+                                            final imagenUrl = p.imagenUrl.trim();
+                                            final imagenPath = p.imagenPath.trim();
 
-                                      final id = p.id;
-                                      final nombre = p.nombre;
-                                      final imagenUrl = p.imagenUrl.trim();
-                                      final imagenPath = p.imagenPath.trim();
-
-                                      return _ProductoCardMobile(
-                                        nombre: nombre,
-                                        codigo: p.codigo,
-                                        tipoItem: p.tipoItem,
-                                        unidadNombre: p.unidadNombre,
-                                        descripcion: p.descripcion,
-                                        stock: p.stock,
-                                        precio: p.precio,
-                                        imagenUrl: imagenUrl,
-                                        onTapImage:
-                                            (imagenPath.isEmpty &&
-                                                    imagenUrl.isEmpty)
-                                                ? null
-                                                : () => _openImageViewer(
-                                                      title: nombre,
-                                                      imagenPath: imagenPath,
-                                                      imagenUrl: imagenUrl,
-                                                    ),
-                                        onEdit: () => _openEditDialog(
-                                          id: id,
-                                          product: p,
-                                          unidades: unidades,
-                                          almacenes: almacenes,
+                                            return _ProductoCardMobile(
+                                              nombre: nombre,
+                                              codigo: p.codigo,
+                                              tipoItem: p.tipoItem,
+                                              unidadNombre: p.unidadNombre,
+                                              descripcion: p.descripcion,
+                                              stock: p.stock,
+                                              precio: p.precio,
+                                              imagenUrl: imagenUrl,
+                                              onTapImage: (imagenPath.isEmpty && imagenUrl.isEmpty)
+                                                  ? null
+                                                  : () => _openImageViewer(
+                                                        title: nombre,
+                                                        imagenPath: imagenPath,
+                                                        imagenUrl: imagenUrl,
+                                                      ),
+                                              onEdit: () => _openEditDialog(
+                                                id: id,
+                                                product: p,
+                                                unidades: unidades,
+                                                almacenes: almacenes,
+                                              ),
+                                              onDelete: () => _deleteProducto(
+                                                id,
+                                                nombre,
+                                                imagenPath: imagenPath,
+                                              ),
+                                            );
+                                          },
                                         ),
-                                        onDelete: () => _deleteProducto(
-                                          id,
-                                          nombre,
-                                          imagenPath: imagenPath,
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                      if (filtered.length > _pageSize)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 10),
-                                          child: PaginationBar(
-                                            currentPage: page,
-                                            totalItems: filtered.length,
-                                            pageSize: _pageSize,
-                                            itemLabel: 'productos',
-                                            onPageChanged: (p) =>
-                                                setState(() => _page = p),
-                                          ),
-                                        ),
+                                      ),
+                                      paginationBar,
                                     ],
                                   );
                                 }
 
                                 return Column(
                                   children: [
-                                    Container(
-                                  decoration: BoxDecoration(
-                                    color: Palette.white,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: Palette.button.withValues(
-                                        alpha: 0.35,
-                                      ),
-                                    ),
-                                  ),
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(18),
-                                    child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        child: DataTable(
-                                        headingRowHeight: 52,
-                                        dataRowMinHeight: 64,
-                                        dataRowMaxHeight: 84,
-                                        columnSpacing: 18,
-                                        headingTextStyle: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          color: Palette.ink,
-                                        ),
-                                        columns: const [
-                                          DataColumn(label: Text('Imagen')),
-                                          DataColumn(label: Text('Código')),
-                                          DataColumn(label: Text('Nombre')),
-                                          DataColumn(
-                                            label: Text('Descripción'),
+                                    Expanded(
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          color: Palette.white,
+                                          borderRadius: BorderRadius.circular(18),
+                                          border: Border.all(
+                                            color: Palette.button.withValues(alpha: 0.35),
                                           ),
-                                          DataColumn(label: Text('Tipo')),
-                                          DataColumn(label: Text('Unidad')),
-                                          DataColumn(label: Text('Stock')),
-                                          DataColumn(label: Text('Precio')),
-                                          DataColumn(label: Text('Acciones')),
-                                        ],
-                                        rows: pageItems.map((p) {
-                                          final id = p.id;
-                                          final nombre = p.nombre;
-                                          final tipoItem = p.tipoItem;
-                                          final unidadNombre = p.unidadNombre;
-                                          final desc = p.descripcion;
-                                          final stock = p.stock;
-                                          final precio = p.precio;
-                                          final imagenUrl = p.imagenUrl.trim();
-                                          final imagenPath = p.imagenPath.trim();
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(18),
+                                          child: SingleChildScrollView(
+                                            child: DataTable(
+                                              headingRowHeight: 52,
+                                              dataRowMinHeight: 64,
+                                              dataRowMaxHeight: 84,
+                                              columnSpacing: 18,
+                                              headingTextStyle: const TextStyle(
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 15,
+                                                color: Palette.ink,
+                                              ),
+                                              dataTextStyle: const TextStyle(
+                                                fontSize: 15,
+                                                color: Palette.ink,
+                                              ),
+                                              columns: const [
+                                                DataColumn(label: Expanded(child: Center(child: Text('Imagen')))),
+                                                DataColumn(label: Text('Código')),
+                                                DataColumn(label: Text('Nombre')),
+                                                DataColumn(label: Text('Descripción')),
+                                                DataColumn(label: Expanded(child: Center(child: Text('Tipo')))),
+                                                DataColumn(label: Text('Unidad')),
+                                                DataColumn(label: Expanded(child: Center(child: Text('Stock')))),
+                                                DataColumn(label: Expanded(child: Center(child: Text('Precio')))),
+                                                DataColumn(label: Expanded(child: Center(child: Text('Acciones')))),
+                                              ],
+                                              rows: pageItems.map((p) {
+                                                final id = p.id;
+                                                final nombre = p.nombre;
+                                                final tipoItem = p.tipoItem;
+                                                final unidadNombre = p.unidadNombre;
+                                                final desc = p.descripcion;
+                                                final stock = p.stock;
+                                                final precio = p.precio;
+                                                final imagenUrl = p.imagenUrl.trim();
+                                                final imagenPath = p.imagenPath.trim();
 
-                                          return DataRow(
-                                            cells: [
-                                              DataCell(
-                                                InkWell(
-                                                  onTap:
-                                                      (imagenPath.isEmpty &&
-                                                              imagenUrl.isEmpty)
-                                                          ? null
-                                                          : () =>
-                                                                _openImageViewer(
-                                                                  title: nombre,
-                                                                  imagenPath:
-                                                                      imagenPath,
-                                                                  imagenUrl:
-                                                                      imagenUrl,
-                                                                ),
-                                                  child: _ProductoThumb(
-                                                    imagenPath: imagenPath,
-                                                    imagenUrl: imagenUrl,
-                                                  ),
-                                                ),
-                                              ),
-                                              DataCell(
-                                                Text(
-                                                  p.codigo.isEmpty
-                                                      ? '-'
-                                                      : p.codigo,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                              DataCell(
-                                                SizedBox(
-                                                  width: 240,
-                                                  child: Text(
-                                                    nombre.isEmpty
-                                                        ? '-'
-                                                        : nombre,
-                                                    maxLines: 2,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              DataCell(
-                                                SizedBox(
-                                                  width: 320,
-                                                  child: Text(
-                                                    desc.trim().isEmpty
-                                                        ? '-'
-                                                        : desc.trim(),
-                                                    maxLines: 2,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: Palette.ink
-                                                          .withValues(
-                                                            alpha: 0.85,
+                                                return DataRow(
+                                                  cells: [
+                                                    DataCell(
+                                                      Center(
+                                                        child: InkWell(
+                                                          onTap: (imagenPath.isEmpty && imagenUrl.isEmpty)
+                                                              ? null
+                                                              : () => _openImageViewer(
+                                                                    title: nombre,
+                                                                    imagenPath: imagenPath,
+                                                                    imagenUrl: imagenUrl,
+                                                                  ),
+                                                          child: _ProductoThumb(
+                                                            imagenPath: imagenPath,
+                                                            imagenUrl: imagenUrl,
                                                           ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              DataCell(
-                                                _ChipTipo(tipoItem: tipoItem),
-                                              ),
-                                              DataCell(
-                                                Text(
-                                                  unidadNombre.isEmpty
-                                                      ? '-'
-                                                      : unidadNombre,
-                                                ),
-                                              ),
-                                              DataCell(Text(stock.toString())),
-                                              DataCell(
-                                                Text(
-                                                  precio.toStringAsFixed(2),
-                                                ),
-                                              ),
-                                              DataCell(
-                                                Row(
-                                                  children: [
-                                                    IconButton(
-                                                      tooltip: 'Editar',
-                                                      onPressed: () =>
-                                                          _openEditDialog(
-                                                            id: id,
-                                                            product: p,
-                                                            unidades: unidades,
-                                                            almacenes:
-                                                                almacenes,
-                                                          ),
-                                                      icon: Icon(
-                                                        Icons.edit_rounded,
-                                                        color:
-                                                            Palette.primary,
+                                                        ),
                                                       ),
                                                     ),
-                                                    IconButton(
-                                                      tooltip: 'Eliminar',
-                                                      onPressed: () =>
-                                                          _deleteProducto(
-                                                            id,
-                                                            nombre,
-                                                            imagenPath:
-                                                                imagenPath,
+                                                    DataCell(
+                                                      Text(
+                                                        p.codigo.isEmpty ? '-' : p.codigo,
+                                                        style: const TextStyle(fontWeight: FontWeight.w700),
+                                                      ),
+                                                    ),
+                                                    DataCell(
+                                                      SizedBox(
+                                                        width: 240,
+                                                        child: Text(
+                                                          nombre.isEmpty ? '-' : nombre,
+                                                          maxLines: 2,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: const TextStyle(fontWeight: FontWeight.w700),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    DataCell(
+                                                      SizedBox(
+                                                        width: 220,
+                                                        child: Text(
+                                                          desc.trim().isEmpty ? '-' : desc.trim(),
+                                                          maxLines: 2,
+                                                          overflow: TextOverflow.ellipsis,
+                                                          style: TextStyle(
+                                                            color: Palette.ink.withValues(alpha: 0.85),
                                                           ),
-                                                      icon: Icon(
-                                                        Icons
-                                                            .delete_outline_rounded,
-                                                        color: Palette
-                                                            .statsDanger
-                                                            .withValues(
-                                                              alpha: 0.95,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    DataCell(Center(child: _ChipTipo(tipoItem: tipoItem))),
+                                                    DataCell(
+                                                      Text(unidadNombre.isEmpty ? '-' : unidadNombre),
+                                                    ),
+                                                    DataCell(Center(child: Text(stock.toString(), style: const TextStyle(fontWeight: FontWeight.w700)))),
+                                                    DataCell(Center(child: Text(precio.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.w700)))),
+                                                    DataCell(
+                                                      Center(
+                                                        child: Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            AdminActionButton(
+                                                              icon: Icons.edit_rounded,
+                                                              color: Palette.primary,
+                                                              tooltip: 'Editar',
+                                                              onTap: () => _openEditDialog(
+                                                                id: id,
+                                                                product: p,
+                                                                unidades: unidades,
+                                                                almacenes: almacenes,
+                                                              ),
                                                             ),
+                                                            const SizedBox(width: 6),
+                                                            AdminActionButton(
+                                                              icon: Icons.delete_outline_rounded,
+                                                              color: Palette.statsDanger,
+                                                              tooltip: 'Eliminar',
+                                                              onTap: () => _deleteProducto(
+                                                                id,
+                                                                nombre,
+                                                                imagenPath: imagenPath,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
                                                       ),
                                                     ),
                                                   ],
-                                                ),
-                                              ),
-                                            ],
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ),
-                                  ),
-                                    ),
-                                    if (filtered.length > _pageSize)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(top: 10),
-                                        child: PaginationBar(
-                                          currentPage: page,
-                                          totalItems: filtered.length,
-                                          pageSize: _pageSize,
-                                          itemLabel: 'productos',
-                                          onPageChanged: (p) =>
-                                              setState(() => _page = p),
+                                                );
+                                              }).toList(),
+                                            ),
+                                          ),
                                         ),
                                       ),
+                                    ),
+                                    paginationBar,
                                   ],
                                 );
                               },
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -803,6 +703,25 @@ class _HeaderProductos extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (!compact) ...[
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: Palette.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Palette.white.withValues(alpha: 0.35),
+                ),
+              ),
+              child: const Icon(
+                Icons.inventory_2_rounded,
+                color: Palette.white,
+                size: 28,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -812,7 +731,7 @@ class _HeaderProductos extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: compact ? 18 : 22,
+                    fontSize: compact ? 19 : 23,
                     fontWeight: FontWeight.w900,
                     color: Palette.white,
                   ),
@@ -823,7 +742,7 @@ class _HeaderProductos extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: compact ? 12 : 13,
+                    fontSize: compact ? 16 : 17,
                     color: Palette.white.withValues(alpha: 0.92),
                     fontWeight: FontWeight.w700,
                   ),
@@ -832,11 +751,26 @@ class _HeaderProductos extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          HeaderAddButton(
-            label: compact ? 'Agregar' : 'Agregar producto',
-            compact: compact,
-            enabled: canAdd,
-            onTap: onAdd,
+          ElevatedButton.icon(
+            onPressed: canAdd ? onAdd : null,
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: Text(compact ? 'Agregar' : 'Agregar producto'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: compact ? Palette.white : Palette.white.withValues(alpha: 0.18),
+              foregroundColor: compact ? Palette.primary : Palette.white,
+              elevation: 0,
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? 14 : 16,
+                vertical: compact ? 10 : 14,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(compact ? 999 : 14),
+                side: compact
+                    ? BorderSide.none
+                    : const BorderSide(color: Palette.white, width: 2),
+              ),
+              textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+            ),
           ),
         ],
       ),
@@ -941,7 +875,7 @@ class _ChipTipo extends StatelessWidget {
         style: TextStyle(
           color: fg.withValues(alpha: 0.95),
           fontWeight: FontWeight.w800,
-          fontSize: 12,
+          fontSize: 16,
         ),
       ),
     );
@@ -1084,7 +1018,7 @@ class _ProductoCardMobile extends StatelessWidget {
                         style: const TextStyle(
                           fontWeight: FontWeight.w900,
                           color: Palette.ink,
-                          fontSize: 14.5,
+                          fontSize: 18,
                           height: 1.1,
                         ),
                       ),
@@ -1100,7 +1034,7 @@ class _ProductoCardMobile extends StatelessWidget {
                                 style: TextStyle(
                                   color: Palette.ink.withValues(alpha: 0.65),
                                   fontWeight: FontWeight.w800,
-                                  fontSize: 12,
+                                  fontSize: 16,
                                 ),
                               ),
                             ),
@@ -1123,7 +1057,7 @@ class _ProductoCardMobile extends StatelessWidget {
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.78),
                   fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
+                  fontSize: 16,
                   height: 1.15,
                 ),
               )
@@ -1133,7 +1067,7 @@ class _ProductoCardMobile extends StatelessWidget {
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.55),
                   fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
+                  fontSize: 16,
                 ),
               ),
             const SizedBox(height: 10),
@@ -1156,45 +1090,20 @@ class _ProductoCardMobile extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: AdminActionButtonMobile(
+                    icon: Icons.edit_rounded,
+                    color: Palette.primary,
+                    label: 'Editar',
                     onPressed: onEdit,
-                    icon: const Icon(Icons.edit_rounded, size: 18),
-                    label: const Text('Editar'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Palette.primary,
-                      side: BorderSide(
-                        color: Palette.primary.withValues(alpha: 0.35),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: AdminActionButtonMobile(
+                    icon: Icons.delete_outline_rounded,
+                    color: Palette.statsDanger,
+                    label: 'Eliminar',
                     onPressed: onDelete,
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      size: 18,
-                    ),
-                    label: const Text('Eliminar'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Palette.statsDanger.withValues(
-                        alpha: 0.95,
-                      ),
-                      side: BorderSide(
-                        color: Palette.statsDanger.withValues(alpha: 0.35),
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
                   ),
                 ),
               ],
@@ -1229,7 +1138,7 @@ class _MiniInfoChip extends StatelessWidget {
             style: TextStyle(
               color: Palette.ink.withValues(alpha: 0.65),
               fontWeight: FontWeight.w900,
-              fontSize: 12,
+              fontSize: 16,
             ),
           ),
           Text(
@@ -1237,7 +1146,7 @@ class _MiniInfoChip extends StatelessWidget {
             style: const TextStyle(
               color: Palette.ink,
               fontWeight: FontWeight.w900,
-              fontSize: 12,
+              fontSize: 16,
             ),
           ),
         ],

@@ -1010,6 +1010,9 @@ class _PedidoRutaMapPageState extends State<PedidoRutaMapPage> {
       final updateData = <String, dynamic>{
         'estado': next,
         'updatedAt': FieldValue.serverTimestamp(),
+        // Momento real de la entrega (lo usa el historial del repartidor).
+        if (nextLower == 'entregado')
+          'fecha_entrega': FieldValue.serverTimestamp(),
       };
 
       // Ruta inicial del viaje (si no se pudo calcular ahora, se toma en el

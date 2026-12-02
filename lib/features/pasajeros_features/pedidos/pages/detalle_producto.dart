@@ -827,8 +827,19 @@ class _DetallePedidoPageState extends State<DetallePedidoPage> {
                           data['comprobante_nombre'],
                         ).trim();
 
-                        final paymentBadge = _paymentBadge(estadoPago);
-                        final pagoRechazado =
+                        final pedidoCancelado = step == _TrackStep.cancelado;
+                        // Pedido cancelado sin pago confirmado: ya no hay
+                        // nada que pagar ni comprobante que reenviar.
+                        final pagoAnulado = pedidoCancelado &&
+                            !estadoPago.trim().toLowerCase().contains('pag');
+                        final paymentBadge = pagoAnulado
+                            ? _PaymentBadgeMeta(
+                                label: 'Anulado',
+                                bg: Colors.grey.shade500,
+                                icon: Icons.block_rounded,
+                              )
+                            : _paymentBadge(estadoPago);
+                        final pagoRechazado = !pedidoCancelado &&
                             estadoPago.trim().toLowerCase() == 'rechazado';
                         // Plazo para volver a pagar (lo pone la Cloud
                         // Function al rechazar el comprobante).
@@ -960,20 +971,30 @@ class _DetallePedidoPageState extends State<DetallePedidoPage> {
                                         const SizedBox(height: 12),
                                         _ResumenRow(
                                           label: 'Repartidor',
-                                          value: repartidorNombre.isEmpty
-                                              ? 'Asignando…'
-                                              : repartidorNombre,
-                                          valueColor: repartidorNombre.isEmpty
+                                          value: repartidorNombre.isNotEmpty
+                                              ? repartidorNombre
+                                              : isCancelled
+                                              ? '—'
+                                              : 'Asignando…',
+                                          valueColor:
+                                              repartidorNombre.isEmpty &&
+                                                  !isCancelled
                                               ? Palette.statsWarning
                                               : purple,
                                         ),
                                         const SizedBox(height: 10),
                                         _ResumenRow(
                                           label: 'Entrega',
-                                          value: entregaText,
+                                          value:
+                                              isCancelled &&
+                                                  entregaRaw == null &&
+                                                  envioRaw == null
+                                              ? '—'
+                                              : entregaText,
                                           valueColor:
                                               (entregaRaw == null &&
-                                                  envioRaw == null)
+                                                  envioRaw == null &&
+                                                  !isCancelled)
                                               ? Palette.statsWarning
                                               : purple,
                                         ),
@@ -1028,7 +1049,7 @@ class _DetallePedidoPageState extends State<DetallePedidoPage> {
                                             ),
                                           ],
                                         ),
-                                        if (esEfectivo) ...[
+                                        if (esEfectivo && !isCancelled) ...[
                                           const SizedBox(height: 10),
                                           Container(
                                             width: double.infinity,
@@ -1076,13 +1097,16 @@ class _DetallePedidoPageState extends State<DetallePedidoPage> {
                                         // el envío aún no está definido.
                                         _ResumenRow(
                                           label: 'Envío',
-                                          value: step == _TrackStep.pendiente
+                                          value: isCancelled
+                                              ? '—'
+                                              : step == _TrackStep.pendiente
                                               ? 'Pendiente'
                                               : costoEnvio <= 0
                                               ? 'Gratis'
                                               : 'Bs. ${costoEnvio.toStringAsFixed(2)}',
-                                          valueColor:
-                                              step == _TrackStep.pendiente
+                                          valueColor: isCancelled
+                                              ? purple
+                                              : step == _TrackStep.pendiente
                                               ? const Color(0xFFF59E0B)
                                               : costoEnvio <= 0
                                               ? Palette.statsSuccess

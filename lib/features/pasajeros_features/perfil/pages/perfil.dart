@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/pasajeros_features/carrito/pages/carrito.dart';
+import 'package:quimisol_movil/core/config/feature_flags.dart';
 import 'package:quimisol_movil/features/pasajeros_features/laboratorios/pages/laboratorios_clientes.dart';
 import 'package:quimisol_movil/features/pasajeros_features/ubicaciones/pages/lista_ubicaciones.dart';
 import 'package:quimisol_movil/shared/stores/guest_store.dart';
@@ -16,11 +17,15 @@ class PerfilPage extends StatefulWidget {
     this.onOpenDeseados,
     this.onOpenPedidos,
     this.onOpenSoporte,
+    this.visible = true,
   });
 
   final VoidCallback? onOpenDeseados;
   final VoidCallback? onOpenPedidos;
   final VoidCallback? onOpenSoporte;
+
+  /// Vive en el IndexedStack: true solo con su pestaña seleccionada.
+  final bool visible;
 
   @override
   State<PerfilPage> createState() => _PerfilPageState();
@@ -91,11 +96,12 @@ class _PerfilPageState extends State<PerfilPage> {
     } catch (_) {}
 
     if (isGuest || _uid.isEmpty) {
-      return const GuestLockView(
+      return GuestLockView(
         icon: Icons.person_outline_rounded,
         title: 'Tu perfil te espera',
         message:
             'Inicia sesión o regístrate para gestionar tu cuenta, ubicaciones, pedidos, favoritos y todas las funciones de Quimisol.',
+        visible: widget.visible,
       );
     }
 
@@ -188,7 +194,7 @@ class _PerfilPageState extends State<PerfilPage> {
                         ),
                       ];
 
-                      if (isClienteMayorista) {
+                      if (FeatureFlags.laboratorios && isClienteMayorista) {
                         quickTiles.add(
                           _QuickTile(
                             icon: Icons.science_rounded,
@@ -234,7 +240,7 @@ class _PerfilPageState extends State<PerfilPage> {
                     onTap: _openDeseados,
                   ),
 
-                  if (isClienteMayorista) ...[
+                  if (FeatureFlags.laboratorios && isClienteMayorista) ...[
                     const SizedBox(height: 18),
                     _MenuRowSimple(
                       icon: Icons.science_rounded,

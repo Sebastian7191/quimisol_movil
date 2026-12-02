@@ -27,7 +27,9 @@ class _HistorialEntregasPageState extends State<HistorialEntregasPage> {
 
   String? get _uid => FirebaseAuth.instance.currentUser?.uid;
 
-  String _formatTime(DateTime dt) {
+  String _formatTime(DateTime? dt) {
+    if (dt == null) return '—';
+
     final now = DateTime.now();
     final diff = now.difference(dt);
 

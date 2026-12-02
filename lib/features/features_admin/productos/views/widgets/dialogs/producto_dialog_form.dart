@@ -119,9 +119,8 @@ class ProductoDialogForm extends StatelessWidget {
 
                         if (snap.connectionState == ConnectionState.waiting) {
                           return DropdownButtonFormField<String?>(
-                            key: const ValueKey('cat-loading'),
                             isExpanded: true,
-                            initialValue: null,
+                            initialValue: controller.categoriaId,
                             items: const [],
                             onChanged: null,
                             decoration: ProductoDialogUI.decor(
@@ -169,52 +168,17 @@ class ProductoDialogForm extends StatelessWidget {
                           );
                         }
 
-                        // ✅ 1) intenta por id
-                        final existsById =
+                        final existsSelected =
                             controller.categoriaId != null &&
                             categorias.any(
                               (c) => c['id'] == controller.categoriaId,
                             );
 
-                        String? selectedId =
-                            existsById ? controller.categoriaId : null;
-
-                        // ✅ 2) fallback por nombre (productos antiguos/migrados
-                        //    cuyo categoriaId quedó vacío o no coincide, pero
-                        //    sí tienen categoriaNombre).
-                        if (selectedId == null) {
-                          final nombreActual =
-                              (controller.categoriaNombre ?? '')
-                                  .trim()
-                                  .toLowerCase();
-
-                          if (nombreActual.isNotEmpty) {
-                            final match = categorias.firstWhere(
-                              (c) =>
-                                  (c['nombre'] as String).toLowerCase() ==
-                                  nombreActual,
-                              orElse: () => const <String, String>{},
-                            );
-
-                            if (match.isNotEmpty) {
-                              selectedId = match['id'] as String;
-
-                              // sincroniza el id correcto al controller para que
-                              // al guardar no se pierda la categoría.
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (controller.categoriaId != selectedId) {
-                                  controller.setCategoria(
-                                    selectedId,
-                                    match['nombre'] as String,
-                                  );
-                                }
-                              });
-                            }
-                          }
-                        }
+                        final selectedId = existsSelected
+                            ? controller.categoriaId
+                            : null;
 
                         return DropdownButtonFormField<String?>(
-                          key: ValueKey('cat-$selectedId'),
                           isExpanded: true,
                           initialValue: selectedId,
                           items: [
@@ -298,7 +262,8 @@ class ProductoDialogForm extends StatelessWidget {
                         if (text.isEmpty) {
                           return 'Ingresa ${controller.contenidoLabel.toLowerCase()}';
                         }
-                        if (text.length < 2) return 'Valor inválido';
+                        final num = double.tryParse(text.replaceAll(',', '.'));
+                        if (num == null || num <= 0) return 'Ingresa un valor válido (ej: 1, 0.5, 500)';
                         return null;
                       },
                     ),

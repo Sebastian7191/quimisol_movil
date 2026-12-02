@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:quimisol_movil/core/utils/user_name_resolver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -50,6 +51,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
   bool _userIsNearBottom = true;
   bool _forceScrollToBottomOnce = true; // al abrir
   bool _takingOnOpen = false; // evita doble “take”
+  bool _greetingPrefilled = false; // evita re-escribir input
 
   DocumentReference<Map<String, dynamic>> get _chatRef =>
       _db.collection('support_chats').doc(widget.chatId);
@@ -93,6 +95,27 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
     _setSupportChatPresence(true);
 
     _markSupportRead(); // una vez al abrir
+  }
+
+  bool _resolvingName = false;
+
+  /// El chat guardó un nombre genérico: busca el real en `usuarios`.
+  Future<void> _resolveClientName(Map<String, dynamic> chatData) async {
+    if (_resolvingName || !UserNameResolver.isGeneric(_clientName)) return;
+    _resolvingName = true;
+
+    final chatId = (chatData['chatId'] ?? widget.chatId).toString();
+    final uid = (chatData['clientUid'] ?? '').toString().trim().isNotEmpty
+        ? chatData['clientUid'].toString().trim()
+        : (chatId.startsWith('chat_') ? chatId.substring(5) : '');
+
+    final name = await UserNameResolver.byUid(uid) ??
+        UserNameResolver.fromEmail(chatData['clientEmail']?.toString());
+
+    if (!mounted || name == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _clientName = name);
+    });
   }
 
   @override
@@ -141,62 +164,31 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
     } catch (_) {}
   }
 
-  /// ✅ Envía el saludo automáticamente cuando el admin toma el ticket
-  /// por primera vez. NO escribe en el input — manda el mensaje directo.
-  Future<void> _sendGreetingMessage() async {
-    if (_adminUid == null) return;
+  /// ✅ Prefill del saludo EN EL INPUT (NO se envía solo)
+  void _prefillGreetingMessage() {
+    if (_messageCtrl.text.trim().isNotEmpty) return;
+    if (_greetingPrefilled) return;
 
     final greeting =
-        'Hola, soy ${_adminName ?? 'Soporte'}, ¿en qué puedo ayudarle?';
+        'Hola, soy ${_adminName ?? 'Soporte'}, ¿En qué puedo ayudarle?';
 
-    try {
-      final msgRef = _messagesRef.doc();
-      final batch = _db.batch();
+    _messageCtrl.text = greeting;
+    _messageCtrl.selection = TextSelection.fromPosition(
+      TextPosition(offset: greeting.length),
+    );
 
-      batch.set(msgRef, {
-        'messageId': msgRef.id,
-        'senderUid': _adminUid,
-        'senderRole': 'support',
-        'senderName': _adminName ?? 'Soporte',
-        'type': 'text',
-        'text': greeting,
-        'imageUrl': null,
-        'storagePath': null,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-        'status': 'sent',
-      });
+    _greetingPrefilled = true;
+    setState(() => _isTyping = true);
 
-      batch.set(
-        _chatRef,
-        {
-          'updatedAt': FieldValue.serverTimestamp(),
-          'lastMessage': greeting,
-          'lastMessageType': 'text',
-          'lastMessageAt': FieldValue.serverTimestamp(),
-          'unreadCountClient': FieldValue.increment(1),
-          'lastReadAtSupport': FieldValue.serverTimestamp(),
-        },
-        SetOptions(merge: true),
-      );
-
-      await batch.commit();
-
-      _scrollToBottom(force: true);
-    } catch (_) {
-      // silencioso — si falla, el admin puede escribir manualmente
-    }
+    _inputFocus.requestFocus();
   }
 
-  /// ✅ Tomar ticket al abrir si NO tiene asignado.
-  /// Si lo toma por primera vez, envía el saludo automáticamente.
+  /// ✅ Tomar ticket al abrir si NO tiene asignado
   Future<void> _takeTicketOnOpenIfNeeded() async {
     if (_takingOnOpen) return;
     if (_adminUid == null) return;
 
     _takingOnOpen = true;
-    bool justTookIt = false;
     try {
       await _db.runTransaction((tx) async {
         final snap = await tx.get(_chatRef);
@@ -217,13 +209,10 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
             },
             SetOptions(merge: true),
           );
-          justTookIt = true;
         }
       });
 
-      if (justTookIt) {
-        await _sendGreetingMessage();
-      }
+      _prefillGreetingMessage();
     } catch (_) {
       // silencioso
     } finally {
@@ -311,6 +300,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
       await batch.commit();
 
       _messageCtrl.clear();
+      _greetingPrefilled = false;
       _scrollToBottom(force: true);
     } catch (e) {
       if (!mounted) return;
@@ -460,35 +450,14 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // Mensaje sistema de cierre
-      final closedMsgRef = _messagesRef.doc();
-      await closedMsgRef.set({
-        'messageId': closedMsgRef.id,
+      final msgRef = _messagesRef.doc();
+      await msgRef.set({
+        'messageId': msgRef.id,
         'senderUid': _adminUid,
         'senderRole': 'system',
         'senderName': 'Sistema',
         'type': 'system',
         'text': '✅ El ticket fue marcado como completado por soporte.',
-        'imageUrl': null,
-        'storagePath': null,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'readAt': null,
-        'status': 'sent',
-      });
-
-      // ✅ Mensaje del bot preguntando al cliente si desea reabrir.
-      //    Cuando el cliente entra al chat, verá Sí/No abajo de este mensaje.
-      final reopenMsgRef = _messagesRef.doc();
-      await reopenMsgRef.set({
-        'messageId': reopenMsgRef.id,
-        'senderUid': 'system',
-        'senderRole': 'system',
-        'senderName': 'Soporte Quimisol',
-        'type': 'text',
-        'metaType': 'reopen_ticket_question',
-        'text':
-            'Hola, bienvenido de nuevo 👋 ¿Deseas abrir un ticket de soporte con un asesor?',
         'imageUrl': null,
         'storagePath': null,
         'createdAt': FieldValue.serverTimestamp(),
@@ -546,7 +515,12 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
             (chatData['assignedSupportName'] ?? '').toString().trim().isEmpty
                 ? null
                 : chatData['assignedSupportName'].toString();
-        _clientName = (chatData['clientName'] ?? _clientName).toString();
+        final storedName = (chatData['clientName'] ?? '').toString().trim();
+        if (!UserNameResolver.isGeneric(storedName)) {
+          _clientName = storedName;
+        } else {
+          _resolveClientName(chatData);
+        }
 
         final bool assignedToOther = _assignedSupportUid != null &&
             _assignedSupportUid!.isNotEmpty &&
@@ -581,7 +555,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
               children: [
                 CircleAvatar(
                   radius: 20,
-                  backgroundColor: Palette.button.withValues(alpha: 0.14),
+                  backgroundColor: Palette.button.withOpacity(0.14),
                   child: Text(
                     _initials(_clientName),
                     style: const TextStyle(
@@ -638,14 +612,14 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                 decoration: BoxDecoration(
                   color: Palette.white,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Palette.button.withValues(alpha: 0.20)),
+                  border: Border.all(color: Palette.button.withOpacity(0.20)),
                 ),
                 child: Row(
                   children: [
                     Icon(
                       Icons.info_outline_rounded,
                       size: 18,
-                      color: Palette.primary.withValues(alpha: 0.9),
+                      color: Palette.primary.withOpacity(0.9),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -707,7 +681,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                         child: Text(
                           'Sin mensajes todavía',
                           style: TextStyle(
-                            color: Palette.ink.withValues(alpha: 0.65),
+                            color: Palette.ink.withOpacity(0.65),
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -753,12 +727,12 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                     color: Palette.white,
                     border: Border(
                       top: BorderSide(
-                        color: Palette.button.withValues(alpha: 0.18),
+                        color: Palette.button.withOpacity(0.18),
                       ),
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.04),
+                        color: Colors.black.withOpacity(0.04),
                         blurRadius: 10,
                         offset: const Offset(0, -2),
                       ),
@@ -773,7 +747,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                             color: canReply ? Palette.fieldBg : Colors.grey.shade100,
                             borderRadius: BorderRadius.circular(24),
                             border: Border.all(
-                              color: Palette.button.withValues(alpha: 0.18),
+                              color: Palette.button.withOpacity(0.18),
                             ),
                           ),
                           child: Row(
@@ -811,7 +785,7 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                                 icon: Icon(
                                   Icons.attach_file_rounded,
                                   color: canReply
-                                      ? Palette.primary.withValues(alpha: 0.8)
+                                      ? Palette.primary.withOpacity(0.8)
                                       : Colors.grey,
                                 ),
                               ),
@@ -827,10 +801,10 @@ class _AdminSupportChatPageState extends State<AdminSupportChatPage>
                         decoration: BoxDecoration(
                           color: (_isTyping && canReply && !_sending)
                               ? Palette.button
-                              : Palette.button.withValues(alpha: 0.55),
+                              : Palette.button.withOpacity(0.55),
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: Palette.button.withValues(alpha: 0.85),
+                            color: Palette.button.withOpacity(0.85),
                             width: 1.4,
                           ),
                         ),
@@ -922,7 +896,7 @@ class _AdminMessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final bubbleColor = isSystem
         ? Palette.fieldBg
-        : (isMine ? Palette.button.withValues(alpha: 0.92) : Palette.white);
+        : (isMine ? Palette.button.withOpacity(0.92) : Palette.white);
 
     final textColor = isMine ? Palette.white : Palette.ink;
 
@@ -954,10 +928,10 @@ class _AdminMessageBubble extends StatelessWidget {
                 bottomRight: Radius.circular(isMine ? 4 : 16),
               ),
               border: isSystem
-                  ? Border.all(color: Palette.button.withValues(alpha: 0.12))
+                  ? Border.all(color: Palette.button.withOpacity(0.12))
                   : (isMine
                       ? null
-                      : Border.all(color: Palette.button.withValues(alpha: 0.18))),
+                      : Border.all(color: Palette.button.withOpacity(0.18))),
             ),
             child: Column(
               crossAxisAlignment:
@@ -980,8 +954,8 @@ class _AdminMessageBubble extends StatelessWidget {
                   time,
                   style: TextStyle(
                     color: isMine
-                        ? Palette.white.withValues(alpha: 0.9)
-                        : Palette.ink.withValues(alpha: 0.55),
+                        ? Palette.white.withOpacity(0.9)
+                        : Palette.ink.withOpacity(0.55),
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1002,16 +976,19 @@ class _RemoteImageView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // En pantallas anchas (web/escritorio) la imagen se ve mas grande.
+    final isWide = MediaQuery.of(context).size.width >= 900;
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        constraints: const BoxConstraints(
+        constraints: BoxConstraints(
           minWidth: 140,
-          maxWidth: 240,
+          maxWidth: isWide ? 460 : 240,
           minHeight: 120,
-          maxHeight: 260,
+          maxHeight: isWide ? 420 : 260,
         ),
-        color: Colors.black.withValues(alpha: 0.05),
+        color: Colors.black.withOpacity(0.05),
         child: Image.network(
           imageUrl,
           fit: BoxFit.cover,

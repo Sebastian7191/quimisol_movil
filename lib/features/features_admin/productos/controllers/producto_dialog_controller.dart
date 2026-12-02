@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:quimisol_movil/core/config/feature_flags.dart';
 import 'package:quimisol_movil/features/features_admin/productos/data/almacen_option.dart';
 import 'package:quimisol_movil/features/features_admin/productos/data/form_result.dart';
 import 'package:quimisol_movil/features/features_admin/productos/data/producto_dialog_result.dart';
@@ -129,8 +130,9 @@ class ProductoDialogController extends ChangeNotifier {
 
   // ✅ Si la categoría contiene botella, el label visual será Gramaje
   bool get categoriaEsBotella {
+    if (!FeatureFlags.sopladoBotellas) return false;
     final s = (categoriaNombre ?? '').trim().toLowerCase();
-    return s.contains('Botella');
+    return s.contains('botella');
   }
 
   // ✅ label dinámico

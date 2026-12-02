@@ -296,7 +296,7 @@ class AppWidget extends StatelessWidget {
     );
 
     return MaterialApp.router(
-      title: 'quimisol_movil',
+      title: 'QuimisolSRL',
       debugShowCheckedModeBanner: false,
       showPerformanceOverlay: false,
       checkerboardRasterCacheImages: false,

@@ -156,6 +156,21 @@ class _MetodoPagoPageState extends State<MetodoPagoPage> {
     }
   }
 
+  void _verQrAmpliado() {
+    final url = _qrImageUrl;
+    if (url == null || url.isEmpty) return;
+
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        barrierDismissible: true,
+        pageBuilder: (_, _, _) => _QrZoomView(imageUrl: url),
+        transitionsBuilder: (_, animation, _, child) =>
+            FadeTransition(opacity: animation, child: child),
+      ),
+    );
+  }
+
   Future<Uint8List> _downloadQrBytes() async {
     if (_qrImageUrl == null || _qrImageUrl!.isEmpty) {
       throw Exception('No hay imagen QR disponible.');
@@ -580,24 +595,65 @@ class _MetodoPagoPageState extends State<MetodoPagoPage> {
                                       child:
                                           (_qrImageUrl != null &&
                                               _qrImageUrl!.isNotEmpty)
-                                          ? ClipRRect(
-                                              borderRadius:
-                                                  BorderRadius.circular(18),
-                                              child: Container(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      maxHeight: 320,
-                                                      maxWidth: 320,
+                                          ? Column(
+                                              children: [
+                                                // Tocar para ver el QR en
+                                                // grande y hacer zoom.
+                                                GestureDetector(
+                                                  onTap: _verQrAmpliado,
+                                                  child: Hero(
+                                                    tag: 'qr_pago_zoom',
+                                                    child: ClipRRect(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            18,
+                                                          ),
+                                                      child: Container(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                              maxHeight: 320,
+                                                              maxWidth: 320,
+                                                            ),
+                                                        color: Colors.white,
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              10,
+                                                            ),
+                                                        child: Image.network(
+                                                          _qrImageUrl!,
+                                                          fit: BoxFit.contain,
+                                                        ),
+                                                      ),
                                                     ),
-                                                color: Colors.white,
-                                                padding: const EdgeInsets.all(
-                                                  10,
+                                                  ),
                                                 ),
-                                                child: Image.network(
-                                                  _qrImageUrl!,
-                                                  fit: BoxFit.contain,
+                                                const SizedBox(height: 10),
+                                                Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons.zoom_in_rounded,
+                                                      size: 18,
+                                                      color: ink.withValues(
+                                                        alpha: 0.55,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      'Toca el QR para ampliarlo',
+                                                      style: TextStyle(
+                                                        color: ink.withValues(
+                                                          alpha: 0.55,
+                                                        ),
+                                                        fontSize: 12.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
-                                              ),
+                                              ],
                                             )
                                           : Column(
                                               children: [
@@ -1035,6 +1091,107 @@ class _SummaryLine extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Visor a pantalla completa del QR de pago: pellizcar o doble toque para
+/// hacer zoom; tocar fuera o la X para cerrar.
+class _QrZoomView extends StatefulWidget {
+  const _QrZoomView({required this.imageUrl});
+
+  final String imageUrl;
+
+  @override
+  State<_QrZoomView> createState() => _QrZoomViewState();
+}
+
+class _QrZoomViewState extends State<_QrZoomView> {
+  final _transform = TransformationController();
+  TapDownDetails? _doubleTapDetails;
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _onDoubleTap() {
+    if (_transform.value != Matrix4.identity()) {
+      _transform.value = Matrix4.identity();
+      return;
+    }
+    final pos = _doubleTapDetails?.localPosition ?? Offset.zero;
+    const scale = 2.5;
+    _transform.value = Matrix4.identity()
+      ..translateByDouble(-pos.dx * (scale - 1), -pos.dy * (scale - 1), 0, 1)
+      ..scaleByDouble(scale, scale, 1, 1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black.withValues(alpha: 0.92),
+      body: SafeArea(
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                onTap: () => Navigator.of(context).pop(),
+                onDoubleTapDown: (d) => _doubleTapDetails = d,
+                onDoubleTap: _onDoubleTap,
+                child: InteractiveViewer(
+                  transformationController: _transform,
+                  minScale: 1,
+                  maxScale: 5,
+                  child: Center(
+                    child: Hero(
+                      tag: 'qr_pago_zoom',
+                      child: Container(
+                        margin: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Image.network(
+                          widget.imageUrl,
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                iconSize: 30,
+                tooltip: 'Cerrar',
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 16,
+              child: IgnorePointer(
+                child: Text(
+                  'Pellizca o toca dos veces para hacer zoom',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

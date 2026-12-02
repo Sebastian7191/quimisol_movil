@@ -27,6 +27,7 @@ class _PagosPageState extends State<PagosPage> {
 
   String? _savedQrUrl;
   String? _savedQrStoragePath;
+  String? _savedQrFileName;
 
   bool _qrActive = true;
   bool _cashActive = true;
@@ -73,6 +74,9 @@ class _PagosPageState extends State<PagosPage> {
               : null;
           _savedQrStoragePath = qrData != null
               ? _readNullableString(qrData['qrStoragePath'])
+              : null;
+          _savedQrFileName = qrData != null
+              ? _readNullableString(qrData['qrFileName'])
               : null;
 
           _qrActive = (qrData?['activo'] as bool?) ??
@@ -178,7 +182,7 @@ class _PagosPageState extends State<PagosPage> {
 
       final now = DateTime.now().millisecondsSinceEpoch;
       final safeName = (_selectedQrName ?? 'qr_pago.png').replaceAll(' ', '_');
-      final storagePath = 'pagos/qr/qr_${now}_$safeName';
+      final storagePath = 'pagos/qr/qr_$now\_$safeName';
 
       final ref = _storage.ref().child(storagePath);
 
@@ -218,6 +222,7 @@ class _PagosPageState extends State<PagosPage> {
       setState(() {
         _savedQrUrl = downloadUrl;
         _savedQrStoragePath = storagePath;
+        _savedQrFileName = _selectedQrName ?? safeName;
         _selectedQrBytes = null;
         _selectedQrName = null;
       });
@@ -225,7 +230,7 @@ class _PagosPageState extends State<PagosPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text(
-            'Imagen QR guardada correctamente.',
+            'Imagen QR guardada correctamente en Storage y Firestore.',
           ),
           backgroundColor: Colors.green.shade600,
         ),
@@ -245,7 +250,43 @@ class _PagosPageState extends State<PagosPage> {
     }
   }
 
+  void _showNoPaymentMethodAlert() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        icon: const Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 42),
+        title: const Text(
+          'No puedes desactivar este método',
+          textAlign: TextAlign.center,
+        ),
+        content: const Text(
+          'Debes dejar al menos un método de pago activo. Si desactivas ambos, tus clientes no podrán realizar compras.',
+          textAlign: TextAlign.center,
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Palette.button,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Entendido'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _updateQrActive(bool value) async {
+    if (!value && !_cashActive) {
+      _showNoPaymentMethodAlert();
+      return;
+    }
     try {
       setState(() => _isUpdatingQrState = true);
 
@@ -274,6 +315,10 @@ class _PagosPageState extends State<PagosPage> {
   }
 
   Future<void> _updateCashActive(bool value) async {
+    if (!value && !_qrActive) {
+      _showNoPaymentMethodAlert();
+      return;
+    }
     try {
       setState(() => _isUpdatingCashState = true);
 
@@ -463,7 +508,7 @@ class _PagosHeader extends StatelessWidget {
                   'Gestión de pagos',
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: isMobile ? 22 : 26,
+                    fontSize: isMobile ? 23 : 27,
                     fontWeight: FontWeight.w900,
                   ),
                 ),
@@ -472,7 +517,7 @@ class _PagosHeader extends StatelessWidget {
                   'Administra los métodos de pago disponibles y la imagen QR que se mostrará a tus clientes.',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.92),
-                    fontSize: isMobile ? 13 : 14,
+                    fontSize: isMobile ? 14.5 : 15.5,
                     fontWeight: FontWeight.w500,
                     height: 1.45,
                   ),
@@ -579,7 +624,7 @@ class _SwitchOption extends StatelessWidget {
                   style: TextStyle(
                     color: selected ? Palette.primary : Palette.ink,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                    fontSize: 13,
+                    fontSize: 14.5,
                   ),
                 ),
               ),
@@ -699,10 +744,10 @@ class _MetodosPagoPanel extends StatelessWidget {
                 ),
               ),
               child: Text(
-                'Este método no requiere imagen. Su configuración se guarda por separado en Firestore como config_efectivo, mientras que el QR se guarda en config_qr.',
+                'Este método no requiere imagen.',
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.72),
-                  fontSize: 13,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w500,
                   height: 1.45,
                 ),
@@ -767,7 +812,7 @@ class _MetodoSectionCard extends StatelessWidget {
                       title,
                       style: const TextStyle(
                         color: Palette.ink,
-                        fontSize: 18,
+                        fontSize: 19,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -776,7 +821,7 @@ class _MetodoSectionCard extends StatelessWidget {
                       subtitle,
                       style: TextStyle(
                         color: Palette.ink.withValues(alpha: 0.68),
-                        fontSize: 12.8,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -815,7 +860,7 @@ class _InlineStatusSwitch extends StatelessWidget {
           style: TextStyle(
             color: value ? Colors.green.shade700 : Colors.red.shade700,
             fontWeight: FontWeight.w800,
-            fontSize: 12.5,
+            fontSize: 14,
           ),
         ),
         const SizedBox(height: 4),
@@ -908,7 +953,7 @@ class _QrPreviewBox extends StatelessWidget {
                   'No hay imagen QR cargada',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                    fontSize: 17,
+                    fontSize: 18,
                     fontWeight: FontWeight.w900,
                     color: Palette.ink,
                   ),
@@ -919,7 +964,7 @@ class _QrPreviewBox extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Palette.ink.withValues(alpha: 0.68),
-                    fontSize: 13.2,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w500,
                     height: 1.45,
                   ),
@@ -966,7 +1011,7 @@ class _QrActionBox extends StatelessWidget {
           const Text(
             'Configuración del QR',
             style: TextStyle(
-              fontSize: 18,
+              fontSize: 19,
               fontWeight: FontWeight.w900,
               color: Palette.ink,
             ),
@@ -978,7 +1023,7 @@ class _QrActionBox extends StatelessWidget {
                 : 'Carga una imagen QR clara y nítida. Se guardará en Storage y su referencia en Firestore.',
             style: TextStyle(
               color: Palette.ink.withValues(alpha: 0.68),
-              fontSize: 13,
+              fontSize: 14.5,
               fontWeight: FontWeight.w500,
               height: 1.45,
             ),
@@ -1039,6 +1084,15 @@ class _QrActionBox extends StatelessWidget {
   }
 }
 
+String _normEstadoPago(dynamic v) {
+  final s = (v ?? '').toString().trim().toLowerCase();
+  if (s.isEmpty || s.contains('pend')) return 'pendiente';
+  if (s.contains('pag')) return 'pagado';
+  if (s.contains('rech')) return 'rechazado';
+  if (s.contains('verif')) return 'verificando';
+  return s;
+}
+
 class _CobroEstadosPanel extends StatelessWidget {
   const _CobroEstadosPanel({super.key});
 
@@ -1060,43 +1114,65 @@ class _CobroEstadosPanel extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: const [
-          _PanelTitle(
-            icon: Icons.receipt_long_rounded,
-            title: 'Estados de cobro',
-            subtitle: 'Aquí irá el seguimiento de pagos por pedido.',
-          ),
-          SizedBox(height: 18),
-          _StateCard(
-            title: 'Pendiente de pago',
-            count: '0',
-            description: 'Pedidos aún no pagados o en espera de confirmación.',
-            icon: Icons.schedule_rounded,
-          ),
-          SizedBox(height: 12),
-          _StateCard(
-            title: 'Pagado por QR',
-            count: '0',
-            description: 'Pedidos cuyo pago se realizó mediante escaneo QR.',
-            icon: Icons.qr_code_rounded,
-          ),
-          SizedBox(height: 12),
-          _StateCard(
-            title: 'Pagado en efectivo',
-            count: '0',
-            description: 'Pedidos marcados con pago presencial o contra entrega.',
-            icon: Icons.payments_rounded,
-          ),
-          SizedBox(height: 12),
-          _StateCard(
-            title: 'Verificación manual',
-            count: '0',
-            description: 'Pagos que luego podrás revisar y validar manualmente.',
-            icon: Icons.fact_check_rounded,
-          ),
-        ],
+      child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('pedidos').snapshots(),
+        builder: (context, snap) {
+          int pendiente = 0;
+          int pagoQr = 0;
+          int pagoEfectivo = 0;
+
+          if (snap.hasData) {
+            for (final doc in snap.data!.docs) {
+              final d = doc.data();
+              // el admin guarda 'estado_pago', el cliente crea con 'estadoPago'
+              final estado = _normEstadoPago(d['estado_pago'] ?? d['estadoPago']);
+              // ídem para tipoPago
+              final tipo = (d['tipo_pago'] ?? d['tipoPago'] ?? '')
+                  .toString().toLowerCase().trim();
+
+              if (estado == 'pendiente') pendiente++;
+              if (tipo == 'qr' && estado == 'pagado') pagoQr++;
+              if (tipo == 'efectivo' && estado == 'pagado') pagoEfectivo++;
+            }
+          }
+
+          final loading = snap.connectionState == ConnectionState.waiting;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _PanelTitle(
+                icon: Icons.receipt_long_rounded,
+                title: 'Estados de cobro',
+                subtitle: 'Seguimiento de pagos por pedido.',
+              ),
+              const SizedBox(height: 18),
+              _StateCard(
+                title: 'Pendiente de pago',
+                count: loading ? '…' : pendiente.toString(),
+                description: 'Pedidos aún no pagados o en espera de confirmación.',
+                icon: Icons.schedule_rounded,
+                color: Colors.orange,
+              ),
+              const SizedBox(height: 12),
+              _StateCard(
+                title: 'Pagado por QR',
+                count: loading ? '…' : pagoQr.toString(),
+                description: 'Pedidos cuyo pago se realizó mediante escaneo QR.',
+                icon: Icons.qr_code_rounded,
+                color: Palette.primary,
+              ),
+              const SizedBox(height: 12),
+              _StateCard(
+                title: 'Pagado en efectivo',
+                count: loading ? '…' : pagoEfectivo.toString(),
+                description: 'Pedidos marcados con pago presencial o contra entrega.',
+                icon: Icons.payments_rounded,
+                color: Colors.green,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1107,12 +1183,14 @@ class _StateCard extends StatelessWidget {
   final String count;
   final String description;
   final IconData icon;
+  final Color color;
 
   const _StateCard({
     required this.title,
     required this.count,
     required this.description,
     required this.icon,
+    this.color = Palette.primary,
   });
 
   @override
@@ -1123,7 +1201,7 @@ class _StateCard extends StatelessWidget {
         color: Palette.fieldBg,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
-          color: Palette.primary.withValues(alpha: 0.07),
+          color: color.withValues(alpha: 0.12),
         ),
       ),
       child: Row(
@@ -1133,10 +1211,10 @@ class _StateCard extends StatelessWidget {
             width: 46,
             height: 46,
             decoration: BoxDecoration(
-              color: Palette.button.withValues(alpha: 0.10),
+              color: color.withValues(alpha: 0.10),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, color: Palette.primary),
+            child: Icon(icon, color: color),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -1148,7 +1226,7 @@ class _StateCard extends StatelessWidget {
                   style: const TextStyle(
                     color: Palette.ink,
                     fontWeight: FontWeight.w800,
-                    fontSize: 14.2,
+                    fontSize: 15.5,
                   ),
                 ),
                 const SizedBox(height: 6),
@@ -1156,7 +1234,7 @@ class _StateCard extends StatelessWidget {
                   description,
                   style: TextStyle(
                     color: Palette.ink.withValues(alpha: 0.68),
-                    fontSize: 12.7,
+                    fontSize: 14,
                     fontWeight: FontWeight.w500,
                     height: 1.4,
                   ),
@@ -1171,15 +1249,15 @@ class _StateCard extends StatelessWidget {
               color: Colors.white,
               borderRadius: BorderRadius.circular(13),
               border: Border.all(
-                color: Palette.primary.withValues(alpha: 0.08),
+                color: color.withValues(alpha: 0.18),
               ),
             ),
             child: Text(
               count,
-              style: const TextStyle(
-                color: Palette.primary,
+              style: TextStyle(
+                color: color,
                 fontWeight: FontWeight.w900,
-                fontSize: 16,
+                fontSize: 17,
               ),
             ),
           ),
@@ -1222,7 +1300,7 @@ class _PanelTitle extends StatelessWidget {
                 title,
                 style: const TextStyle(
                   color: Palette.ink,
-                  fontSize: 19,
+                  fontSize: 20,
                   fontWeight: FontWeight.w900,
                 ),
               ),
@@ -1231,7 +1309,7 @@ class _PanelTitle extends StatelessWidget {
                 subtitle,
                 style: TextStyle(
                   color: Palette.ink.withValues(alpha: 0.68),
-                  fontSize: 12.8,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w500,
                 ),
               ),

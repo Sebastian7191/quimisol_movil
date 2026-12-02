@@ -1,4 +1,5 @@
 // lib/features/splash/splash_page.dart
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
@@ -80,6 +81,12 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     final isLogged = await _authService.isLoggedIn();
     if (!mounted) return;
 
+    // 🌐 Web es solo panel administrativo: login de admin o dashboard.
+    if (kIsWeb) {
+      await _initWeb(isLogged);
+      return;
+    }
+
     // ✅ Sin sesión: entrar automáticamente como invitado al home de pasajero.
     if (!isLogged) {
       try {
@@ -124,6 +131,24 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       Modular.get<GuestStore>().enterAsGuest();
     } catch (_) {}
     await _navigateWithFade('/pasajero/');
+  }
+
+  Future<void> _initWeb(bool isLogged) async {
+    if (isLogged) {
+      final role = await _authService.getUserRole();
+      if (!mounted) return;
+
+      if (role == 'admin' || role == 'superadmin') {
+        await _navigateWithFade('/admin/');
+        return;
+      }
+
+      // Cualquier otro rol no tiene acceso al panel web.
+      await _authService.logout();
+      if (!mounted) return;
+    }
+
+    await _navigateWithFade('/auth/login');
   }
 
   @override

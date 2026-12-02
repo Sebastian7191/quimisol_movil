@@ -3,11 +3,12 @@ import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/shared/stores/guest_store.dart';
+import 'package:quimisol_movil/shared/widgets/guest_scene_art.dart';
 
 /// Pantalla / sección de bloqueo para usuarios invitados.
 ///
 /// Se muestra en tabs o acciones que requieren login. Incluye animación
-/// sutil de entrada (fade + slide up).
+/// de entrada (fade + slide up) y una escena animada según el [icon].
 class GuestLockView extends StatefulWidget {
   const GuestLockView({
     super.key,
@@ -15,6 +16,7 @@ class GuestLockView extends StatefulWidget {
     required this.title,
     required this.message,
     this.compact = false,
+    this.visible = true,
   });
 
   final IconData icon;
@@ -22,8 +24,25 @@ class GuestLockView extends StatefulWidget {
   final String message;
   final bool compact;
 
+  /// En pestañas del IndexedStack: true solo cuando la pestaña está
+  /// seleccionada, para que la animación se reproduzca al entrar.
+  final bool visible;
+
   @override
   State<GuestLockView> createState() => _GuestLockViewState();
+}
+
+/// Escena animada que corresponde a cada ícono; null = ícono con pulso.
+GuestScene? _sceneFor(IconData icon) {
+  if (icon == Icons.person_outline_rounded) return GuestScene.perfil;
+  if (icon == Icons.support_agent_rounded) return GuestScene.soporte;
+  if (icon == Icons.shopping_bag_outlined) return GuestScene.pedidos;
+  if (icon == Icons.favorite_rounded) return GuestScene.favoritos;
+  if (icon == Icons.notifications_none_rounded) {
+    return GuestScene.notificaciones;
+  }
+  if (icon == Icons.shopping_cart_outlined) return GuestScene.carrito;
+  return null;
 }
 
 class _GuestLockViewState extends State<GuestLockView>
@@ -45,7 +64,13 @@ class _GuestLockViewState extends State<GuestLockView>
       end: Offset.zero,
     ).chain(CurveTween(curve: Curves.easeOutCubic)).animate(_ctrl);
 
-    _ctrl.forward();
+    if (widget.visible) _ctrl.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant GuestLockView old) {
+    super.didUpdateWidget(old);
+    if (widget.visible && !old.visible) _ctrl.forward(from: 0);
   }
 
   @override
@@ -63,6 +88,7 @@ class _GuestLockViewState extends State<GuestLockView>
 
   @override
   Widget build(BuildContext context) {
+    final scene = _sceneFor(widget.icon);
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: FadeTransition(
@@ -73,7 +99,17 @@ class _GuestLockViewState extends State<GuestLockView>
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
-              _PulseIcon(icon: widget.icon),
+              if (scene != null)
+                GuestSceneArt(
+                  scene: scene,
+                  active: widget.visible,
+                  // En el bottom sheet, espera a que termine de subir.
+                  delay: widget.compact
+                      ? const Duration(milliseconds: 220)
+                      : Duration.zero,
+                )
+              else
+                _PulseIcon(icon: widget.icon),
               const SizedBox(height: 20),
               Text(
                 widget.title,

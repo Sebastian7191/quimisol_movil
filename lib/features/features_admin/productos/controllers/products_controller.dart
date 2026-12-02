@@ -124,10 +124,7 @@ class ProductosController {
   }) async {
     final ext = guessExtFromBytes(bytes);
     final safeName = sanitizeFilename(filename ?? 'imagen.$ext');
-    // Nombre único: una foto nueva nunca sobrescribe a una anterior (los
-    // pedidos y carritos guardan la URL de la foto que tenía el producto).
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    final path = 'productos_e_insumos/$productId/${stamp}_$safeName';
+    final path = 'productos_e_insumos/$productId/$safeName';
 
     final ref = storage.ref().child(path);
     await ref.putData(bytes, SettableMetadata(contentType: 'image/$ext'));
@@ -367,8 +364,8 @@ class ProductosController {
     String path = existingImagenPath ?? '';
 
     if (r.imageBytes != null) {
-      // La foto anterior NO se borra: los pedidos y carritos existentes
-      // siguen apuntando a ella y sin el archivo se verían rotos.
+      if (path.trim().isNotEmpty) await deleteImage(path);
+
       final up = await uploadImage(
         productId: id,
         bytes: r.imageBytes!,

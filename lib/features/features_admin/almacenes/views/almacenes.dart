@@ -1,12 +1,11 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_modular/flutter_modular.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'package:quimisol_movil/core/theme/palette.dart';
-import 'package:quimisol_movil/shared/widgets/header_add_button.dart';
-import 'package:quimisol_movil/shared/widgets/pagination_bar.dart';
+import 'package:quimisol_movil/shared/widgets/admin_action_button.dart';
+import 'package:quimisol_movil/shared/widgets/admin_pagination_bar.dart';
 
 import '../controllers/almacenes_controller.dart';
 
@@ -14,14 +13,17 @@ import 'widgets/al_empty.dart';
 import 'widgets/al_error.dart';
 import 'widgets/al_loading.dart';
 
-// ✅ Nuevo dialog (reemplazo)
 import 'widgets/dialogs/add_dialog.dart';
 import 'widgets/dialogs/new_almacen_form.dart';
+import 'widgets/dialogs/almacen_detail_dialog.dart';
 
 const String kAlmacenesCollection = 'almacenes';
 
 class AlmacenesPage extends StatefulWidget {
-  const AlmacenesPage({super.key});
+  const AlmacenesPage({super.key, this.canManage = false});
+
+  /// Solo el superadmin crea, edita y elimina; el admin solo consulta.
+  final bool canManage;
 
   @override
   State<AlmacenesPage> createState() => _AlmacenesPageState();
@@ -29,21 +31,22 @@ class AlmacenesPage extends StatefulWidget {
 
 class _AlmacenesPageState extends State<AlmacenesPage> {
   final controller = AlmacenesController();
+  int _currentPage = 0;
+  static const int _pageSize = 12;
 
-  // Paginación para no deslizar infinitamente la grilla de almacenes.
-  static const int _pageSize = 9;
-  int _page = 0;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedAlmacenesStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _cachedProductosStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _cachedAlmacenesStream = controller.almacenesStream();
+    _cachedProductosStream = controller.productosStream();
+  }
 
   void _printFirestoreIndexLink(Object error) {
     controller.printFirestoreIndexLink(error);
   }
-
-  // Streams delegados al controller (como ya lo tenías)
-  Stream<QuerySnapshot<Map<String, dynamic>>> _almacenesStream() =>
-      controller.almacenesStream();
-
-  Stream<QuerySnapshot<Map<String, dynamic>>> _productosStream() =>
-      controller.productosStream();
 
   // Firestore ref (solo para UPDATE/DELETE)
   CollectionReference<Map<String, dynamic>> get _almRef =>
@@ -69,6 +72,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
       nombre: res.nombre,
       departamento: res.departamento,
       descripcion: res.descripcion,
+      ubicacion: res.ubicacion,
     );
   }
 
@@ -76,15 +80,13 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
   // UPDATE / DELETE (Firestore directo)
   // ---------------------------
   Future<void> _updateAlmacen(String id, NewAlmacenFormResult res) async {
-    await _almRef.doc(id).set(
-      {
-        'nombre': res.nombre.trim(),
-        'departamento': res.departamento.trim(),
-        'descripcion': res.descripcion.trim(),
-        'last_update': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
-    );
+    await _almRef.doc(id).set({
+      'nombre': res.nombre.trim(),
+      'departamento': res.departamento.trim(),
+      'descripcion': res.descripcion.trim(),
+      'ubicacion': res.ubicacion.trim(),
+      'last_update': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 
   Future<void> _deleteAlmacen(String id) async {
@@ -94,6 +96,18 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
   // ---------------------------
   // Dialogs
   // ---------------------------
+  void _openDetailDialog(Map<String, dynamic> a) {
+    showDialog(
+      context: context,
+      builder: (_) => AlmacenDetailDialog(
+        almacenId: (a['id'] ?? '').toString(),
+        nombre: (a['nombre'] ?? '').toString(),
+        departamento: (a['departamento'] ?? '').toString(),
+        ubicacion: (a['ubicacion'] ?? '').toString(),
+      ),
+    );
+  }
+
   Future<void> _openAddAlmacenDialog() async {
     final res = await showDialog<NewAlmacenFormResult>(
       context: context,
@@ -139,7 +153,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
         initialNombre: (a['nombre'] ?? '').toString(),
         initialDepartamento: (a['departamento'] ?? '').toString(),
         initialDescripcion: (a['descripcion'] ?? '').toString(),
-        // si quieres usar tu lista del controller:
+        initialUbicacion: (a['ubicacion'] ?? '').toString(),
         departamentos: controller.departamentos
             .where((d) => d != 'Todos')
             .toList(),
@@ -151,9 +165,9 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
     try {
       await _updateAlmacen(id, res);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Cambios guardados')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Cambios guardados')));
       }
     } catch (e) {
       debugPrint('Error editando almacén: $e');
@@ -205,9 +219,9 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
     try {
       await _deleteAlmacen(id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Almacén eliminado')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Almacén eliminado')));
       }
     } catch (e) {
       debugPrint('Error eliminando almacén: $e');
@@ -268,7 +282,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontWeight: FontWeight.w900,
-                              fontSize: 16,
+                              fontSize: 20,
                               color: Palette.ink,
                             ),
                           ),
@@ -293,7 +307,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                   label: 'Ver detalle',
                   onTap: () {
                     Navigator.pop(context);
-                    Modular.to.pushNamed('/almacenes/${a['id']}');
+                    _openDetailDialog(a);
                   },
                 ),
                 const SizedBox(height: 10),
@@ -332,8 +346,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
 
     return Scaffold(
       backgroundColor: Palette.card,
-      // El botón "Agregar" vive en el encabezado (también en móvil),
-      // así no tapa la barra de paginación.
+      floatingActionButton: null,
       body: SafeArea(
         child: Padding(
           padding: EdgeInsets.all(w < 420 ? 14 : 20),
@@ -342,7 +355,7 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
             children: [
               _HeaderAlmacenes(
                 compact: w < 720,
-                onAdd: _openAddAlmacenDialog,
+                onAdd: widget.canManage ? _openAddAlmacenDialog : null,
               ),
               const SizedBox(height: 12),
 
@@ -368,12 +381,14 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                             : Palette.button.withValues(alpha: 0.35),
                       ),
                       labelStyle: TextStyle(
-                        color: Palette.ink.withValues(alpha: selected ? 1 : 0.9),
+                        color: Palette.ink.withValues(
+                          alpha: selected ? 1 : 0.9,
+                        ),
                         fontWeight: FontWeight.w900,
                       ),
                       onSelected: (_) => setState(() {
                         controller.selectedDepto = d;
-                        _page = 0;
+                        _currentPage = 0;
                       }),
                     );
                   },
@@ -384,24 +399,28 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
 
               Expanded(
                 child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: _almacenesStream(),
+                  stream: _cachedAlmacenesStream,
                   builder: (context, almacenesSnap) {
                     if (almacenesSnap.hasError) {
                       _printFirestoreIndexLink(almacenesSnap.error!);
                       return AlmacenesErrorBox(
-                        message: 'Error al cargar almacenes: ${almacenesSnap.error}',
+                        message:
+                            'Error al cargar almacenes: ${almacenesSnap.error}',
                       );
                     }
 
                     if (almacenesSnap.connectionState ==
                         ConnectionState.waiting) {
-                      return AlmacenesLoadingGrid(columns: cols, aspect: aspect);
+                      return AlmacenesLoadingGrid(
+                        columns: cols,
+                        aspect: aspect,
+                      );
                     }
 
                     final almacenesDocs = almacenesSnap.data?.docs ?? [];
 
                     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: _productosStream(),
+                      stream: _cachedProductosStream,
                       builder: (context, productosSnap) {
                         if (productosSnap.hasError) {
                           return AlmacenesErrorBox(
@@ -413,7 +432,9 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                         if (productosSnap.connectionState ==
                             ConnectionState.waiting) {
                           return AlmacenesLoadingGrid(
-                              columns: cols, aspect: aspect);
+                            columns: cols,
+                            aspect: aspect,
+                          );
                         }
 
                         final productosDocs = productosSnap.data?.docs ?? [];
@@ -423,10 +444,11 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                         );
 
                         if (filtered.isEmpty) {
-                          return const AlmacenesEmptyBox(
+                          return AlmacenesEmptyBox(
                             title: 'No hay almacenes',
-                            subtitle:
-                                'Agrega un almacén o cambia el filtro de departamento.',
+                            subtitle: widget.canManage
+                                ? 'Agrega un almacén o cambia el filtro de departamento.'
+                                : 'Cambia el filtro de departamento.',
                           );
                         }
 
@@ -434,51 +456,57 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
                             .map((e) => (e['stock'] ?? 0) as int)
                             .fold<int>(0, (p, c) => math.max(p, c));
 
-                        final totalPages =
-                            pageCountFor(filtered.length, _pageSize);
-                        final page = _page.clamp(0, totalPages - 1);
-                        final pageItems =
-                            paginate(filtered, page, _pageSize);
+                        final totalPages = (filtered.length / _pageSize)
+                            .ceil()
+                            .clamp(1, 99999);
+                        final page = _currentPage.clamp(0, totalPages - 1);
+                        final pageItems = filtered
+                            .skip(page * _pageSize)
+                            .take(_pageSize)
+                            .toList();
 
                         return Column(
                           children: [
                             Expanded(
                               child: GridView.builder(
-                                padding: const EdgeInsets.only(bottom: 16),
+                                padding: const EdgeInsets.only(bottom: 8),
+                                // Alto fijo: con proporción, las tarjetas
+                                // angostas (3 columnas) quedaban bajas y el
+                                // contenido se desbordaba.
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: cols,
-                                  crossAxisSpacing: 14,
-                                  mainAxisSpacing: 14,
-                                  childAspectRatio: aspect,
-                                ),
+                                      crossAxisCount: cols,
+                                      crossAxisSpacing: 14,
+                                      mainAxisSpacing: 14,
+                                      mainAxisExtent: _AlmacenCard.height,
+                                    ),
                                 itemCount: pageItems.length,
                                 itemBuilder: (_, i) {
                                   final a = pageItems[i];
-
                                   return _AlmacenCard(
                                     data: a,
                                     maxStock: maxStock,
-                                    onOpen: () => Modular.to
-                                        .pushNamed('/almacenes/${a['id']}'),
-                                    onActions: () => _openActionsSheet(a),
+                                    onOpen: () => _openDetailDialog(a),
+                                    onActions: widget.canManage
+                                        ? () => _openActionsSheet(a)
+                                        : null,
                                   );
                                 },
                               ),
                             ),
-                            if (filtered.length > _pageSize)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.only(top: 10, bottom: 4),
-                                child: PaginationBar(
-                                  currentPage: page,
-                                  totalItems: filtered.length,
-                                  pageSize: _pageSize,
-                                  itemLabel: 'almacenes',
-                                  onPageChanged: (p) =>
-                                      setState(() => _page = p),
-                                ),
-                              ),
+                            AdminPaginationBar(
+                              currentPage: page,
+                              totalItems: filtered.length,
+                              pageSize: _pageSize,
+                              onPrev: page > 0
+                                  ? () =>
+                                        setState(() => _currentPage = page - 1)
+                                  : null,
+                              onNext: (page + 1) * _pageSize < filtered.length
+                                  ? () =>
+                                        setState(() => _currentPage = page + 1)
+                                  : null,
+                            ),
                           ],
                         );
                       },
@@ -498,12 +526,10 @@ class _AlmacenesPageState extends State<AlmacenesPage> {
 
 class _HeaderAlmacenes extends StatelessWidget {
   final bool compact;
-  final VoidCallback onAdd;
+  // null = solo lectura (sin botón "Agregar").
+  final VoidCallback? onAdd;
 
-  const _HeaderAlmacenes({
-    required this.compact,
-    required this.onAdd,
-  });
+  const _HeaderAlmacenes({required this.compact, required this.onAdd});
 
   @override
   Widget build(BuildContext context) {
@@ -530,23 +556,44 @@ class _HeaderAlmacenes extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (!compact) ...[
+            Container(
+              width: 54,
+              height: 54,
+              decoration: BoxDecoration(
+                color: Palette.white.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: Palette.white.withValues(alpha: 0.35),
+                ),
+              ),
+              child: const Icon(
+                Icons.warehouse_rounded,
+                color: Palette.white,
+                size: 28,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Gestión de Almacenes',
+                  onAdd != null ? 'Gestión de Almacenes' : 'Almacenes',
                   style: TextStyle(
-                    fontSize: compact ? 18 : 22,
+                    fontSize: compact ? 19 : 23,
                     fontWeight: FontWeight.w900,
                     color: Palette.white,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Administra almacenes por departamento',
+                  onAdd != null
+                      ? 'Administra almacenes por departamento'
+                      : 'Consulta los almacenes por departamento',
                   style: TextStyle(
-                    fontSize: compact ? 12 : 13,
+                    fontSize: compact ? 16 : 17,
                     color: Palette.white.withValues(alpha: 0.92),
                     fontWeight: FontWeight.w700,
                   ),
@@ -554,12 +601,35 @@ class _HeaderAlmacenes extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 12),
-          HeaderAddButton(
-            label: compact ? 'Agregar' : 'Agregar almacén',
-            compact: compact,
-            onTap: onAdd,
-          ),
+          if (onAdd != null) ...[
+            const SizedBox(width: 12),
+            ElevatedButton.icon(
+              onPressed: onAdd,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(compact ? 'Agregar' : 'Agregar almacén'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: compact
+                    ? Palette.white
+                    : Palette.white.withValues(alpha: 0.18),
+                foregroundColor: compact ? Palette.primary : Palette.white,
+                elevation: 0,
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? 14 : 16,
+                  vertical: compact ? 10 : 14,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(compact ? 999 : 14),
+                  side: compact
+                      ? BorderSide.none
+                      : const BorderSide(color: Palette.white, width: 2),
+                ),
+                textStyle: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -567,10 +637,14 @@ class _HeaderAlmacenes extends StatelessWidget {
 }
 
 class _AlmacenCard extends StatelessWidget {
+  /// Alto fijo de la tarjeta en el grid (el contenido no depende del ancho).
+  static const double height = 240;
+
   final Map<String, dynamic> data;
   final int maxStock;
   final VoidCallback onOpen;
-  final VoidCallback onActions;
+  // null = solo lectura (sin menú de editar/eliminar).
+  final VoidCallback? onActions;
 
   const _AlmacenCard({
     required this.data,
@@ -583,6 +657,7 @@ class _AlmacenCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final nombre = (data['nombre'] ?? '').toString();
     final depto = (data['departamento'] ?? '').toString();
+    final ubicacion = (data['ubicacion'] ?? '').toString();
     final productos = (data['productos'] ?? 0) as int;
     final stock = (data['stock'] ?? 0) as int;
 
@@ -604,119 +679,116 @@ class _AlmacenCard extends StatelessWidget {
             ),
           ],
         ),
-        child: Row(
+        // Estado y botones en una fila arriba; así el nombre, la dirección
+        // y los números usan todo el ancho de la tarjeta.
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          nombre,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            color: Palette.ink,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      _StatusChip(stock: stock),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    depto,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Palette.primary,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Barra visual (stock relativo)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(999),
-                    child: LinearProgressIndicator(
-                      value: ratio,
-                      minHeight: 8,
-                      backgroundColor: Palette.card,
-                      valueColor: AlwaysStoppedAnimation<Color>(
-                        stock <= 0 ? Palette.statsDanger : Palette.statsSuccess,
-                      ),
-                    ),
-                  ),
-
-                  const SizedBox(height: 10),
-
-                  Wrap(
-                    spacing: 18,
-                    runSpacing: 8,
-                    children: [
-                      _Stat(label: 'Productos', value: productos.toString()),
-                      _Stat(label: 'Stock', value: stock.toString()),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Row(
               children: [
-                _MiniIconButton(
-                  icon: Icons.more_horiz_rounded,
-                  tooltip: 'Acciones',
-                  onTap: onActions,
-                ),
-                _MiniIconButton(
+                _StatusChip(stock: stock),
+                const Spacer(),
+                if (onActions != null) ...[
+                  AdminActionButton(
+                    icon: Icons.more_horiz_rounded,
+                    color: Palette.ink,
+                    tooltip: 'Acciones',
+                    onTap: onActions!,
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                AdminActionButton(
                   icon: Icons.chevron_right_rounded,
+                  color: Palette.primary,
                   tooltip: 'Ver',
                   onTap: onOpen,
                 ),
               ],
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MiniIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-
-  const _MiniIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Tooltip(
-            message: tooltip,
-            child: Icon(
-              icon,
-              size: 22,
-              color: Palette.ink.withValues(alpha: 0.75),
+            const SizedBox(height: 10),
+            Text(
+              nombre,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w900,
+                color: Palette.ink,
+              ),
             ),
-          ),
+            const SizedBox(height: 4),
+            Text(
+              depto,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Palette.primary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Icon(
+                  Icons.location_on_rounded,
+                  size: 15,
+                  color: Palette.ink.withValues(
+                    alpha: ubicacion.isNotEmpty ? 0.5 : 0.3,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    ubicacion.isNotEmpty
+                        ? ubicacion
+                        : 'Sin ubicación registrada',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Palette.ink.withValues(
+                        alpha: ubicacion.isNotEmpty ? 0.65 : 0.4,
+                      ),
+                      fontWeight: FontWeight.w600,
+                      fontStyle: ubicacion.isNotEmpty
+                          ? FontStyle.normal
+                          : FontStyle.italic,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            // Barra visual (stock relativo)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 8,
+                backgroundColor: Palette.card,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  stock <= 0 ? Palette.statsDanger : Palette.statsSuccess,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            // Lado a lado siempre: en un Wrap se apilaban en tarjetas
+            // angostas y la tarjeta se desbordaba.
+            Row(
+              children: [
+                Expanded(
+                  child: _Stat(label: 'Productos', value: productos.toString()),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _Stat(label: 'Stock', value: stock.toString()),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
@@ -739,10 +811,12 @@ class _SheetAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = danger ? Palette.statsDanger : Palette.ink;
-    final bg = (danger ? Palette.statsDanger : Palette.primary)
-        .withValues(alpha: 0.06);
-    final br = (danger ? Palette.statsDanger : Palette.primary)
-        .withValues(alpha: 0.18);
+    final bg = (danger ? Palette.statsDanger : Palette.primary).withValues(
+      alpha: 0.06,
+    );
+    final br = (danger ? Palette.statsDanger : Palette.primary).withValues(
+      alpha: 0.18,
+    );
 
     return InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -761,10 +835,7 @@ class _SheetAction extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: TextStyle(
-                  fontWeight: FontWeight.w900,
-                  color: color,
-                ),
+                style: TextStyle(fontWeight: FontWeight.w900, color: color),
               ),
             ),
             Icon(
@@ -798,7 +869,7 @@ class _StatusChip extends StatelessWidget {
       child: Text(
         isZero ? 'Sin stock' : 'OK',
         style: TextStyle(
-          fontSize: 12,
+          fontSize: 16,
           fontWeight: FontWeight.w900,
           color: base,
         ),
@@ -821,19 +892,25 @@ class _Stat extends StatelessWidget {
       children: [
         Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: Palette.ink.withValues(alpha: 0.6),
-            fontSize: 12,
+            fontSize: 16,
             fontWeight: FontWeight.w700,
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w900,
-            color: Palette.ink,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: Palette.ink,
+            ),
           ),
         ),
       ],

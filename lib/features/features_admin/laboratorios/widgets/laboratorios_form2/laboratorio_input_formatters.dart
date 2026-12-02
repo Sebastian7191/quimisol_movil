@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'package:flutter/services.dart';
 
 class DateTextInputFormatter extends TextInputFormatter {
   bool _esBisiesto(int anio) {
@@ -40,7 +41,7 @@ class DateTextInputFormatter extends TextInputFormatter {
     String dd = '';
     String yyyy = '';
 
-    if (digits.isNotEmpty) {
+    if (digits.length >= 1) {
       mm = digits.substring(0, digits.length >= 2 ? 2 : 1);
     }
     if (digits.length >= 3) {
@@ -123,7 +124,7 @@ class TimeTextInputFormatter extends TextInputFormatter {
     String hh = '';
     String mm = '';
 
-    if (digits.isNotEmpty) {
+    if (digits.length >= 1) {
       hh = digits.substring(0, digits.length >= 2 ? 2 : 1);
     }
     if (digits.length >= 3) {

@@ -340,19 +340,21 @@ class _NavbarState extends State<Navbar> {
         final pages = <Widget>[
           const HomeCliente(),
           isGuest
-              ? const GuestLockView(
+              ? GuestLockView(
                   icon: Icons.favorite_rounded,
                   title: 'Guarda tus favoritos',
                   message:
                       'Inicia sesión para guardar productos en tu lista de favoritos y volver a ellos cuando quieras.',
+                  visible: _currentIndex == 1,
                 )
               : const WishlistPage(),
           isGuest
-              ? const GuestLockView(
+              ? GuestLockView(
                   icon: Icons.shopping_bag_outlined,
                   title: 'Aún no tienes pedidos',
                   message:
                       'Inicia sesión para realizar pedidos y ver el historial de tus compras.',
+                  visible: _currentIndex == 2,
                 )
               : MisPedidosPage(
                   initialTab: widget.initialPedidosTab,
@@ -361,17 +363,19 @@ class _NavbarState extends State<Navbar> {
                   visible: _currentIndex == 2,
                 ),
           isGuest
-              ? const GuestLockView(
+              ? GuestLockView(
                   icon: Icons.support_agent_rounded,
                   title: 'Soporte para clientes',
                   message:
                       'Inicia sesión para hablar con nuestro equipo de soporte y resolver tus dudas.',
+                  visible: _currentIndex == 3,
                 )
               : const SoporteChatPage(),
           PerfilPage(
             onOpenDeseados: _goToDeseados,
             onOpenPedidos: _goToPedidos,
             onOpenSoporte: _goToSoporte,
+            visible: _currentIndex == 4,
           ),
         ];
 

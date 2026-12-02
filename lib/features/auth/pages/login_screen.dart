@@ -8,6 +8,7 @@ import '../../../../../shared/widgets/gradient_background.dart';
 import '../../../../../shared/widgets/rounded_card.dart';
 import '../../../../../shared/buttons/app_button.dart';
 
+import 'package:quimisol_movil/core/firebase/firebase_auth_service.dart';
 import 'package:quimisol_movil/shared/services/auth_service.dart';
 import 'package:quimisol_movil/shared/stores/guest_store.dart';
 import 'package:quimisol_movil/shared/stores/user_store.dart';
@@ -45,7 +46,19 @@ class _LoginScreenState extends State<LoginScreen> {
     _authService = Modular.get<AuthService>();
 
     final userStore = Modular.get<UserStore>();
-    if (userStore.wasKicked) {
+    if (userStore.wasBanned) {
+      userStore.resetBanned();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(FirebaseAuthService.mensajeCuentaSuspendida),
+            backgroundColor: Colors.redAccent,
+            duration: Duration(seconds: 6),
+          ),
+        );
+      });
+    } else if (userStore.wasKicked) {
       userStore.resetKicked();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -179,6 +192,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
   String _getFriendlyAuthMessage(String error) {
     final message = error.toLowerCase();
+
+    if (message.contains('correo fue suspendido')) {
+      return FirebaseAuthService.mensajeCorreoSuspendido;
+    }
+
+    if (message.contains('suspendida') || message.contains('user-disabled')) {
+      return FirebaseAuthService.mensajeCuentaSuspendida;
+    }
 
     if (message.contains('wrong-password') ||
         message.contains('invalid-credential') ||

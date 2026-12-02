@@ -1,7 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/usuarios/controllers/usuarios_controller.dart';
@@ -77,6 +77,12 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
   String _createdAt = '—';
   String _updatedAt = '—';
 
+  bool _baneado = false;
+  bool _savingBan = false;
+  String _banMotivo = '';
+  String _banAt = '—';
+  String _banPor = '';
+
   @override
   void initState() {
     super.initState();
@@ -113,6 +119,10 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
             .toString()
             .trim();
         _nitCtrl.text = (data['nit'] ?? '').toString().trim();
+        _baneado = data['baneado'] == true;
+        _banMotivo = (data['baneado_motivo'] ?? '').toString().trim();
+        _banAt = _fmtTs(data['baneado_at']);
+        _banPor = (data['baneado_por_nombre'] ?? '').toString().trim();
         _loadingUser = false;
       });
     } catch (_) {
@@ -135,25 +145,10 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
   Future<void> _saveNit() async {
     if (_savingNit) return;
 
-    final nit = _nitCtrl.text.trim();
-    if (nit.length < 15 || nit.length > 20) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('El NIT debe tener entre 15 y 20 números.'),
-          backgroundColor: Colors.redAccent,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      );
-      return;
-    }
-
     setState(() => _savingNit = true);
 
     try {
-      await widget.controller.setNit(uid: widget.uid, nit: nit);
+      await widget.controller.setNit(uid: widget.uid, nit: _nitCtrl.text);
 
       if (!mounted) return;
 
@@ -179,6 +174,84 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
       if (mounted) {
         setState(() => _savingNit = false);
       }
+    }
+  }
+
+  Future<void> _banear() async {
+    final motivo = await showDialog<String>(
+      context: context,
+      builder: (_) => _BanConfirmDialog(name: widget.name, email: widget.email),
+    );
+    if (motivo == null || !mounted) return;
+    await _runBan(
+      () => widget.controller.banear(uid: widget.uid, motivo: motivo),
+      ok: 'Cliente baneado. Ya no podrá entrar ni registrarse con ese correo.',
+    );
+  }
+
+  Future<void> _desbanear() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Quitar baneo',
+          style: TextStyle(fontWeight: FontWeight.w900),
+        ),
+        content: Text(
+          '${widget.name} podrá volver a iniciar sesión y usar la app con normalidad.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.green),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Quitar baneo'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await _runBan(
+      () => widget.controller.desbanear(uid: widget.uid),
+      ok: 'Baneo quitado. El cliente ya puede volver a entrar.',
+    );
+  }
+
+  Future<void> _runBan(
+    Future<void> Function() action, {
+    required String ok,
+  }) async {
+    if (_savingBan) return;
+    setState(() => _savingBan = true);
+    try {
+      await action();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(ok),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+      await _loadUser();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'No se pudo completar: ${e.toString().replaceFirst('Exception: ', '')}',
+          ),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _savingBan = false);
     }
   }
 
@@ -214,7 +287,7 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
                           style: TextStyle(
                             color: ink,
                             fontWeight: FontWeight.w900,
-                            fontSize: 16,
+                            fontSize: 20,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -225,6 +298,7 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
                           style: TextStyle(
                             color: ink.withValues(alpha: .60),
                             fontWeight: FontWeight.w700,
+                            fontSize: 16,
                           ),
                         ),
                       ],
@@ -321,10 +395,262 @@ class _UsersDetailsSheetState extends State<_UsersDetailsSheet> {
               ),
 
               const SizedBox(height: 10),
+
+              if (!_loadingUser &&
+                  (_baneado || UsuariosController.esBaneable(_currentRole))) ...[
+                const SizedBox(height: 4),
+                _BanCard(
+                  baneado: _baneado,
+                  saving: _savingBan,
+                  motivo: _banMotivo,
+                  fecha: _banAt,
+                  por: _banPor,
+                  onBanear: _banear,
+                  onDesbanear: _desbanear,
+                ),
+                const SizedBox(height: 10),
+              ],
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Apartado de baneo: estado actual y botón para banear / quitar baneo.
+class _BanCard extends StatelessWidget {
+  const _BanCard({
+    required this.baneado,
+    required this.saving,
+    required this.motivo,
+    required this.fecha,
+    required this.por,
+    required this.onBanear,
+    required this.onDesbanear,
+  });
+
+  final bool baneado;
+  final bool saving;
+  final String motivo;
+  final String fecha;
+  final String por;
+  final VoidCallback onBanear;
+  final VoidCallback onDesbanear;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Palette.ink;
+    const red = Colors.redAccent;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: red.withValues(alpha: baneado ? .08 : .04),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: red.withValues(alpha: baneado ? .35 : .18)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                baneado ? Icons.block_rounded : Icons.gpp_maybe_rounded,
+                color: red,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                baneado ? 'Cliente baneado' : 'Banear cliente',
+                style: TextStyle(
+                  color: ink,
+                  fontWeight: FontWeight.w900,
+                  fontSize: 17.5,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (baneado) ...[
+            Text(
+              'No puede iniciar sesión ni registrarse otra vez con este correo.',
+              style: TextStyle(
+                color: ink.withValues(alpha: .70),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 8),
+            _BanInfo(label: 'Motivo', value: motivo.isEmpty ? '—' : motivo),
+            _BanInfo(label: 'Fecha', value: fecha),
+            if (por.isNotEmpty) _BanInfo(label: 'Por', value: por),
+          ] else
+            Text(
+              'Se cerrará su sesión al instante, no podrá volver a entrar a la '
+              'app y su correo quedará bloqueado para nuevos registros.',
+              style: TextStyle(
+                color: ink.withValues(alpha: .70),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: ElevatedButton.icon(
+              onPressed: saving ? null : (baneado ? onDesbanear : onBanear),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: baneado ? Colors.green : red,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: saving
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Icon(
+                      baneado
+                          ? Icons.lock_open_rounded
+                          : Icons.block_rounded,
+                      size: 18,
+                    ),
+              label: Text(
+                saving
+                    ? 'Procesando...'
+                    : (baneado ? 'Quitar baneo' : 'Banear cliente'),
+                style: const TextStyle(fontWeight: FontWeight.w900),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BanInfo extends StatelessWidget {
+  const _BanInfo({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Palette.ink;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$label: ',
+              style: TextStyle(
+                color: ink.withValues(alpha: .55),
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            TextSpan(
+              text: value,
+              style: TextStyle(color: ink, fontWeight: FontWeight.w900),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Confirmación de baneo con motivo opcional. Devuelve el motivo (puede ser
+/// vacío) o null si se cancela.
+class _BanConfirmDialog extends StatefulWidget {
+  const _BanConfirmDialog({required this.name, required this.email});
+
+  final String name;
+  final String email;
+
+  @override
+  State<_BanConfirmDialog> createState() => _BanConfirmDialogState();
+}
+
+class _BanConfirmDialogState extends State<_BanConfirmDialog> {
+  final _motivoCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _motivoCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = Palette.ink;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          Icon(Icons.block_rounded, color: Colors.redAccent),
+          SizedBox(width: 8),
+          Text('Banear cliente', style: TextStyle(fontWeight: FontWeight.w900)),
+        ],
+      ),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '¿Seguro que quieres banear a ${widget.name}'
+              '${widget.email.isEmpty ? '' : ' (${widget.email})'}?',
+              style: TextStyle(color: ink, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'No podrá entrar a la app ni registrarse de nuevo con este correo. '
+              'Puedes quitar el baneo cuando quieras.',
+              style: TextStyle(color: ink.withValues(alpha: .65)),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _motivoCtrl,
+              maxLength: 300,
+              maxLines: 3,
+              minLines: 2,
+              decoration: InputDecoration(
+                labelText: 'Motivo (opcional)',
+                hintText: 'Ej.: pedidos falsos, comportamiento abusivo…',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+          onPressed: () => Navigator.pop(context, _motivoCtrl.text.trim()),
+          icon: const Icon(Icons.block_rounded, size: 18),
+          label: const Text('Banear'),
+        ),
+      ],
     );
   }
 }
@@ -364,7 +690,7 @@ class _NitEditorCard extends StatelessWidget {
                 style: TextStyle(
                   color: ink,
                   fontWeight: FontWeight.w900,
-                  fontSize: 14,
+                  fontSize: 17.5,
                 ),
               ),
             ],
@@ -373,12 +699,11 @@ class _NitEditorCard extends StatelessWidget {
           TextField(
             controller: controller,
             keyboardType: TextInputType.number,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(20),
-            ],
+            maxLength: 18,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             decoration: InputDecoration(
-              hintText: 'Ingresa el NIT (solo números)',
+              counterText: '',
+              hintText: 'Ingresa el NIT',
               filled: true,
               fillColor: Palette.white,
               contentPadding: const EdgeInsets.symmetric(
@@ -480,7 +805,7 @@ class _DetailTile extends StatelessWidget {
                   style: TextStyle(
                     color: ink.withValues(alpha: .55),
                     fontWeight: FontWeight.w800,
-                    fontSize: 12,
+                    fontSize: 15,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -488,7 +813,7 @@ class _DetailTile extends StatelessWidget {
                   value,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: ink, fontWeight: FontWeight.w900),
+                  style: TextStyle(color: ink, fontWeight: FontWeight.w900, fontSize: 16),
                 ),
               ],
             ),
@@ -793,7 +1118,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                         style: TextStyle(
                           color: ink,
                           fontWeight: FontWeight.w900,
-                          fontSize: 15.5,
+                          fontSize: 17,
                         ),
                       ),
                     ),
@@ -961,7 +1286,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                   style: TextStyle(
                     color: ink.withValues(alpha: .65),
                     fontWeight: FontWeight.w900,
-                    fontSize: 12.5,
+                    fontSize: 14,
                   ),
                 ),
               ],
@@ -1035,7 +1360,7 @@ class _AlmacenComboFancyState extends State<_AlmacenComboFancy> {
                     style: TextStyle(
                       color: ink,
                       fontWeight: FontWeight.w900,
-                      fontSize: 12.5,
+                      fontSize: 14,
                     ),
                   ),
                 ),

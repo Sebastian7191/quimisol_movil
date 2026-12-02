@@ -2,11 +2,8 @@ import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:quimisol_movil/core/constants/pedido_estado.dart';
 
-/*String normalizeEstado(String s) {
-  final e = s.trim().toLowerCase();
-  if (e == 'en_camino' || e == 'encamino') return 'en camino';
-  return e;
-}*/
+/// Un producto tiene "stock bajo" cuando su stock es menor o igual a esto.
+const int kStockBajoUmbral = 100;
 
 class DashboardStats {
   // pedidos
@@ -22,8 +19,8 @@ class DashboardStats {
 
   // productos
   final int productosTotal;
-  final int productosStockBajo; // <=5
-  final int productosStockCero; // <=0
+  final int productosStockBajo;
+  final int productosStockCero;
   final Map<String, int> productosPorTipo;
 
   // usuarios
@@ -36,8 +33,16 @@ class DashboardStats {
   final int bannersTotal;
   final int bannersActivos;
 
+  // listas para gráficos
   final List<PedidoMini> pedidosRecientes;
   final List<ProductoMini> productosLowStock;
+
+  // listas completas para los dialogs de detalle
+  final List<PedidoMini> pedidosTodos;
+  final List<ProductoMini> productosTodos;
+  final List<UsuarioMini> usuariosTodos;
+  final List<RepartidorMini> repartidoresTodos;
+  final List<BannerMini> bannersTodos;
 
   // datos para charts
   final Map<DateTime, int> pedidosPorDia;
@@ -63,6 +68,11 @@ class DashboardStats {
     required this.bannersActivos,
     required this.pedidosRecientes,
     required this.productosLowStock,
+    required this.pedidosTodos,
+    required this.productosTodos,
+    required this.usuariosTodos,
+    required this.repartidoresTodos,
+    required this.bannersTodos,
     required this.pedidosPorDia,
     required this.pedidosPorDepartamento,
     required this.pedidosPorEstado,
@@ -74,14 +84,20 @@ class DashboardStats {
     required List<QueryDocumentSnapshot<Map<String, dynamic>>> usuarios,
     required List<QueryDocumentSnapshot<Map<String, dynamic>>> repartidores,
     required List<QueryDocumentSnapshot<Map<String, dynamic>>> banners,
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> almacenes = const [],
     DateTime? rangeStart,
     int recentLimit = 6,
   }) {
+    // Los repartidores solo guardan `almacenId`, no el nombre del almacén,
+    // así que lo resolvemos aquí contra la colección `almacenes`.
+    final almacenNombrePorId = <String, String>{
+      for (final a in almacenes) a.id: (a.data()['nombre'] ?? '').toString(),
+    };
     // ===== pedidos =====
     int pend = 0, acept = 0, enc = 0, entr = 0, canc = 0;
     double ventas = 0, envio = 0;
 
-    final recent = <PedidoMini>[];
+    final allPedidos = <PedidoMini>[];
     final porDia = <DateTime, int>{};
     final porDep = <String, int>{};
     final porEstado = <String, int>{};
@@ -95,7 +111,8 @@ class DashboardStats {
       final dep = (m['departamento'] ?? '').toString().trim();
       if (dep.isNotEmpty) porDep[dep] = (porDep[dep] ?? 0) + 1;
 
-      porEstado[estado.isEmpty ? '—' : estado] = (porEstado[estado.isEmpty ? '—' : estado] ?? 0) + 1;
+      porEstado[estado.isEmpty ? '—' : estado] =
+          (porEstado[estado.isEmpty ? '—' : estado] ?? 0) + 1;
 
       DateTime created = DateTime.fromMillisecondsSinceEpoch(0);
       final raw = m['createdAt'];
@@ -103,7 +120,9 @@ class DashboardStats {
       if (raw is DateTime) created = raw;
 
       final dayKey = DateTime(created.year, created.month, created.day);
-      if (rangeStart == null || !dayKey.isBefore(DateTime(rangeStart.year, rangeStart.month, rangeStart.day))) {
+      if (rangeStart == null ||
+          !dayKey.isBefore(
+              DateTime(rangeStart.year, rangeStart.month, rangeStart.day))) {
         porDia[dayKey] = (porDia[dayKey] ?? 0) + 1;
       }
 
@@ -113,13 +132,19 @@ class DashboardStats {
       ventas += _numToDouble(totalRaw);
       envio += _numToDouble(envioRaw);
 
-      if (estado == 'pendiente') {pend++;}
-      else if (estado == 'aceptado') {acept++;}
-      else if (estado == 'en camino') {enc++;}
-      else if (estado == 'entregado') {entr++;}
-      else if (estado == 'cancelado') {canc++;}
+      if (estado == kEstadoPendiente) {
+        pend++;
+      } else if (estado == kEstadoAceptado) {
+        acept++;
+      } else if (estado == kEstadoEnCamino) {
+        enc++;
+      } else if (estado == kEstadoEntregado) {
+        entr++;
+      } else if (estado == kEstadoCancelado) {
+        canc++;
+      }
 
-      recent.add(PedidoMini(
+      allPedidos.add(PedidoMini(
         id: d.id,
         codigo: (m['codigo'] ?? '').toString(),
         direccion: (m['direccion'] ?? '').toString(),
@@ -127,14 +152,16 @@ class DashboardStats {
         estado: estadoRaw,
         createdAt: created,
         total: _numToDouble(totalRaw),
+        costoEnvio: _numToDouble(envioRaw),
         repartidorNombre: (m['repartidorNombre'] ?? '').toString(),
       ));
     }
 
-    recent.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    final recentCut = recent.take(recentLimit).toList();
+    allPedidos.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final recentCut = allPedidos.take(recentLimit).toList();
 
     // ===== productos =====
+    final allProductos = <ProductoMini>[];
     final lowStock = <ProductoMini>[];
     int stockBajo = 0, stockCero = 0;
     final porTipo = <String, int>{};
@@ -143,28 +170,73 @@ class DashboardStats {
       final m = d.data();
       final nombre = (m['nombre'] ?? '').toString();
       final tipo = (m['tipoItem'] ?? '').toString().trim();
-      porTipo[tipo.isEmpty ? 'Sin tipo' : tipo] = (porTipo[tipo.isEmpty ? 'Sin tipo' : tipo] ?? 0) + 1;
+      porTipo[tipo.isEmpty ? 'Sin tipo' : tipo] =
+          (porTipo[tipo.isEmpty ? 'Sin tipo' : tipo] ?? 0) + 1;
 
       final stock = _numToInt(m['stock']);
-      if (stock <= 5) {
+      final pm = ProductoMini(
+        id: d.id,
+        nombre: nombre.isEmpty ? d.id : nombre,
+        stock: stock,
+        tipo: tipo.isEmpty ? 'Sin tipo' : tipo,
+        almacenNombre: (m['almacenNombre'] ?? '').toString(),
+      );
+
+      allProductos.add(pm);
+
+      if (stock <= kStockBajoUmbral) {
         stockBajo++;
         if (stock <= 0) stockCero++;
-        lowStock.add(ProductoMini(
-          id: d.id,
-          nombre: nombre.isEmpty ? d.id : nombre,
-          stock: stock,
-          almacenNombre: (m['almacenNombre'] ?? '').toString(),
-        ));
+        lowStock.add(pm);
       }
     }
+
+    allProductos.sort((a, b) => a.nombre.compareTo(b.nombre));
     lowStock.sort((a, b) => a.stock.compareTo(b.stock));
 
+    // ===== usuarios =====
+    final allUsuarios = <UsuarioMini>[];
+    for (final d in usuarios) {
+      final m = d.data();
+      allUsuarios.add(UsuarioMini(
+        id: d.id,
+        nombre: (m['nombre'] ?? m['name'] ?? '').toString(),
+        email: (m['email'] ?? '').toString(),
+        rol: (m['role'] ?? m['rol'] ?? '').toString(),
+      ));
+    }
+    allUsuarios.sort((a, b) => a.nombre.compareTo(b.nombre));
+
+    // ===== repartidores =====
+    final allRepartidores = <RepartidorMini>[];
+    for (final d in repartidores) {
+      final m = d.data();
+      final almacenId = (m['almacenId'] ?? '').toString().trim();
+      final almacenNombre = (m['almacenNombre'] ?? '').toString().trim().isNotEmpty
+          ? (m['almacenNombre']).toString()
+          : (almacenNombrePorId[almacenId] ?? '');
+      allRepartidores.add(RepartidorMini(
+        id: d.id,
+        nombre: (m['nombre'] ?? m['name'] ?? '').toString(),
+        almacenNombre: almacenNombre,
+        disponible: m['disponible'] == true,
+      ));
+    }
+    allRepartidores.sort((a, b) => a.nombre.compareTo(b.nombre));
+
     // ===== banners =====
+    final allBanners = <BannerMini>[];
     int bannersAct = 0;
     for (final b in banners) {
       final m = b.data();
       final estado = (m['estado'] ?? '').toString().trim().toUpperCase();
       if (estado == 'ACTIVO') bannersAct++;
+      allBanners.add(BannerMini(
+        id: b.id,
+        titulo: (m['titulo'] ?? m['title'] ?? '').toString(),
+        estado: estado,
+        imageUrl: (m['imageUrl'] ?? m['imagen'] ?? '').toString(),
+      ));
     }
 
     return DashboardStats(
@@ -186,6 +258,11 @@ class DashboardStats {
       bannersActivos: bannersAct,
       pedidosRecientes: recentCut,
       productosLowStock: lowStock.take(8).toList(),
+      pedidosTodos: allPedidos,
+      productosTodos: allProductos,
+      usuariosTodos: allUsuarios,
+      repartidoresTodos: allRepartidores,
+      bannersTodos: allBanners,
       pedidosPorDia: porDia,
       pedidosPorDepartamento: porDep,
       pedidosPorEstado: porEstado,
@@ -214,6 +291,7 @@ class PedidoMini {
   final String estado;
   final DateTime createdAt;
   final double total;
+  final double costoEnvio;
   final String repartidorNombre;
 
   PedidoMini({
@@ -224,6 +302,7 @@ class PedidoMini {
     required this.estado,
     required this.createdAt,
     required this.total,
+    this.costoEnvio = 0,
     required this.repartidorNombre,
   });
 }
@@ -232,13 +311,57 @@ class ProductoMini {
   final String id;
   final String nombre;
   final int stock;
+  final String tipo;
   final String almacenNombre;
 
   ProductoMini({
     required this.id,
     required this.nombre,
     required this.stock,
+    this.tipo = '',
     required this.almacenNombre,
+  });
+}
+
+class UsuarioMini {
+  final String id;
+  final String nombre;
+  final String email;
+  final String rol;
+
+  const UsuarioMini({
+    required this.id,
+    required this.nombre,
+    required this.email,
+    required this.rol,
+  });
+}
+
+class RepartidorMini {
+  final String id;
+  final String nombre;
+  final String almacenNombre;
+  final bool disponible;
+
+  const RepartidorMini({
+    required this.id,
+    required this.nombre,
+    required this.almacenNombre,
+    required this.disponible,
+  });
+}
+
+class BannerMini {
+  final String id;
+  final String titulo;
+  final String estado;
+  final String imageUrl;
+
+  const BannerMini({
+    required this.id,
+    required this.titulo,
+    required this.estado,
+    this.imageUrl = '',
   });
 }
 
@@ -249,4 +372,5 @@ List<DateTime> buildDayAxis(DateTime start, int days) {
   });
 }
 
-int maxMapValue(Map<String, int> m) => m.isEmpty ? 1 : m.values.fold(1, (a, b) => math.max(a, b));
+int maxMapValue(Map<String, int> m) =>
+    m.isEmpty ? 1 : m.values.fold(1, (a, b) => math.max(a, b));

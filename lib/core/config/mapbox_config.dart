@@ -17,7 +17,7 @@ class MapboxConfig {
   static const String accessToken = String.fromEnvironment(
     'MAPBOX_TOKEN',
     defaultValue:
-        'mapbox_token_aqui',
+        'MAPBOX_TOKEN_AQUI',
   );
 
   static bool get estaConfigurado => accessToken.isNotEmpty;

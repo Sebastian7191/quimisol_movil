@@ -29,7 +29,7 @@ class ConductorBilleteraPage extends StatelessWidget {
           },
           {
             'title': 'Cargo por servicio',
-            'subtitle': 'Comisión quimisol_movil',
+            'subtitle': 'Comisión QuimisolSRL',
             'amount': '- Bs 2,05',
             'isIncome': false,
             'icon': Icons.percent_rounded,

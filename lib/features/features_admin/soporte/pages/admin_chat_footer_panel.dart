@@ -1,10 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:quimisol_movil/core/utils/user_name_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 import 'package:quimisol_movil/features/features_admin/soporte/pages/admin_chat_page.dart';
 
 class AdminChatFooterPanel extends StatefulWidget {
-  const AdminChatFooterPanel({super.key});
+  final bool openDownward;
+  const AdminChatFooterPanel({super.key, this.openDownward = false});
 
   @override
   State<AdminChatFooterPanel> createState() => _AdminChatFooterPanelState();
@@ -89,7 +91,7 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                         borderRadius: BorderRadius.circular(radius.value),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: shadowOpacity.value),
+                            color: Colors.black.withOpacity(shadowOpacity.value),
                             blurRadius: 24,
                             offset: const Offset(0, 10),
                           ),
@@ -114,9 +116,11 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
         .orderBy('updatedAt', descending: true)
         .limit(100)
         .snapshots()
-        .map((snap) {
-      final items = snap.docs
-          .map((d) => _AdminChatPreview.fromFirestore(d))
+        .asyncMap((snap) async {
+      final previews = await Future.wait(
+        snap.docs.map((d) => _AdminChatPreview.resolve(d)),
+      );
+      final items = previews
           .where((c) {
             if (c.status == 'draft') return false;
             if (c.status == 'cancelled_by_client') return false;
@@ -166,27 +170,16 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
       stream: _supportChatsStream(),
       builder: (context, snapshot) {
         final chats = snapshot.data ?? const <_AdminChatPreview>[];
-        final totalUnread = chats.fold<int>(0, (acc, e) => acc + e.unread);
+        final totalUnread = chats.fold<int>(0, (sum, e) => sum + e.unread);
 
-        return SizedBox(
-          width: panelWidth,
-          child: AnimatedSize(
-            duration: const Duration(milliseconds: 340),
-            curve: Curves.easeInOutCubicEmphasized,
-            alignment: Alignment.topRight,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              // ✅ Anclado arriba-derecha: el botón queda arriba y el panel
-              // de chat se despliega hacia abajo (invertimos el orden visual).
-              verticalDirection: VerticalDirection.up,
-              children: [
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 340),
-                  curve: Curves.easeInOutCubicEmphasized,
-                  alignment: Alignment.topRight,
-                  child: _open
-                      ? TweenAnimationBuilder<double>(
+        final openDownward = widget.openDownward;
+
+        final panel = AnimatedSize(
+          duration: const Duration(milliseconds: 340),
+          curve: Curves.easeInOutCubicEmphasized,
+          alignment: openDownward ? Alignment.topLeft : Alignment.bottomLeft,
+          child: _open
+              ? TweenAnimationBuilder<double>(
                           key: const ValueKey('chat_panel_tween'),
                           tween: Tween(begin: 0, end: 1),
                           duration: const Duration(milliseconds: 360),
@@ -200,7 +193,7 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                               child: Transform.translate(
                                 offset: Offset(0, translateY),
                                 child: Transform.scale(
-                                  alignment: Alignment.topRight,
+                                  alignment: Alignment.bottomLeft,
                                   scale: scale,
                                   child: child,
                                 ),
@@ -210,16 +203,16 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                           child: Container(
                             width: panelWidth,
                             constraints: BoxConstraints(maxHeight: panelMaxHeight),
-                            margin: const EdgeInsets.only(top: 10),
+                            margin: const EdgeInsets.only(bottom: 10),
                             decoration: BoxDecoration(
                               color: Palette.white,
                               borderRadius: BorderRadius.circular(18),
                               border: Border.all(
-                                color: Palette.button.withValues(alpha: 0.20),
+                                color: Palette.button.withOpacity(0.20),
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.12),
+                                  color: Colors.black.withOpacity(0.12),
                                   blurRadius: 22,
                                   offset: const Offset(0, 10),
                                 ),
@@ -276,9 +269,9 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                           ),
                         )
                       : const SizedBox.shrink(),
-                ),
+        );
 
-                Material(
+        final toggleButton = Material(
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: _toggle,
@@ -294,12 +287,12 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                         color: Palette.primary,
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(
-                          color: Palette.button.withValues(alpha: 0.85),
+                          color: Palette.button.withOpacity(0.85),
                           width: 1.5,
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha: _open ? 0.22 : 0.16),
+                            color: Colors.black.withOpacity(_open ? 0.22 : 0.16),
                             blurRadius: _open ? 20 : 16,
                             offset: Offset(0, _open ? 10 : 8),
                           ),
@@ -342,7 +335,7 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                                       '$totalUnread',
                                       style: const TextStyle(
                                         color: Colors.white,
-                                        fontSize: 10,
+                                        fontSize: 12,
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
@@ -356,7 +349,7 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
+                              fontSize: 15,
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -365,7 +358,7 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                             duration: const Duration(milliseconds: 220),
                             curve: Curves.easeInOut,
                             child: const Icon(
-                              Icons.keyboard_arrow_down_rounded,
+                              Icons.keyboard_arrow_up_rounded,
                               color: Colors.white,
                               size: 20,
                             ),
@@ -374,11 +367,19 @@ class _AdminChatFooterPanelState extends State<AdminChatFooterPanel>
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
         );
+
+        final column = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: openDownward
+              ? [toggleButton, panel]
+              : [panel, toggleButton],
+        );
+
+        return openDownward
+            ? column
+            : SizedBox(width: panelWidth, child: column);
       },
     );
   }
@@ -403,7 +404,7 @@ class _Header extends StatelessWidget {
         children: [
           CircleAvatar(
             radius: 16,
-            backgroundColor: Palette.button.withValues(alpha: 0.15),
+            backgroundColor: Palette.button.withOpacity(0.15),
             child: const Icon(
               Icons.chat_bubble_outline_rounded,
               size: 16,
@@ -417,7 +418,7 @@ class _Header extends StatelessWidget {
               style: TextStyle(
                 color: Palette.primary,
                 fontWeight: FontWeight.w800,
-                fontSize: 14,
+                fontSize: 15.5,
               ),
             ),
           ),
@@ -426,14 +427,14 @@ class _Header extends StatelessWidget {
               margin: const EdgeInsets.only(right: 4),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
-                color: Palette.button.withValues(alpha: 0.14),
+                color: Palette.button.withOpacity(0.14),
                 borderRadius: BorderRadius.circular(999),
               ),
               child: Text(
                 '$totalUnread sin leer',
                 style: const TextStyle(
                   color: Palette.primary,
-                  fontSize: 11,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -446,7 +447,7 @@ class _Header extends StatelessWidget {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: Palette.button.withValues(alpha: 0.14),
+                color: Palette.button.withOpacity(0.14),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: const Icon(
@@ -494,9 +495,9 @@ class _ChatListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final avatarR = compact ? 20.0 : 24.0;
-    final nameSize = compact ? 13.2 : 15.0;
-    final msgSize = compact ? 12.1 : 13.4;
-    final timeSize = compact ? 10.5 : 11.8;
+    final nameSize = compact ? 14.7 : 16.5;
+    final msgSize = compact ? 13.6 : 14.9;
+    final timeSize = compact ? 12.5 : 13.8;
     final verticalPad = compact ? 9.0 : 12.0;
     final horizontalPad = compact ? 10.0 : 12.0;
 
@@ -513,7 +514,7 @@ class _ChatListTile extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
-              color: Palette.button.withValues(alpha: 0.10),
+              color: Palette.button.withOpacity(0.10),
             ),
             color: Palette.white,
           ),
@@ -530,7 +531,7 @@ class _ChatListTile extends StatelessWidget {
                       style: TextStyle(
                         color: Palette.primary,
                         fontWeight: FontWeight.w800,
-                        fontSize: compact ? 12 : 13.5,
+                        fontSize: compact ? 14 : 15,
                       ),
                     ),
                   ),
@@ -571,7 +572,7 @@ class _ChatListTile extends StatelessWidget {
                       maxLines: compact ? 1 : 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: Palette.ink.withValues(alpha: 0.65),
+                        color: Palette.ink.withOpacity(0.65),
                         fontSize: msgSize,
                         height: 1.15,
                         fontWeight:
@@ -592,7 +593,7 @@ class _ChatListTile extends StatelessWidget {
                   Text(
                     chat.time,
                     style: TextStyle(
-                      color: Palette.ink.withValues(alpha: 0.55),
+                      color: Palette.ink.withOpacity(0.55),
                       fontSize: timeSize,
                       fontWeight: FontWeight.w600,
                     ),
@@ -614,7 +615,7 @@ class _ChatListTile extends StatelessWidget {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: compact ? 10.5 : 11.5,
+                          fontSize: compact ? 12.5 : 13.5,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
@@ -655,15 +656,15 @@ class _StatusChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
+        color: color.withOpacity(0.10),
         borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
+        border: Border.all(color: color.withOpacity(0.25)),
       ),
       child: Text(
         label,
         style: TextStyle(
           color: color,
-          fontSize: 10.8,
+          fontSize: 12.8,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -687,7 +688,7 @@ class _ChatsLoadingState extends StatelessWidget {
             Text(
               'Cargando chats...',
               style: TextStyle(
-                color: Palette.primary.withValues(alpha: 0.9),
+                color: Palette.primary.withOpacity(0.9),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -712,7 +713,7 @@ class _ChatsEmptyState extends StatelessWidget {
             Icon(
               Icons.chat_bubble_outline_rounded,
               size: 34,
-              color: Palette.primary.withValues(alpha: 0.5),
+              color: Palette.primary.withOpacity(0.5),
             ),
             const SizedBox(height: 8),
             Text(
@@ -727,8 +728,8 @@ class _ChatsEmptyState extends StatelessWidget {
               'Cuando un cliente abra un ticket aparecerá aquí.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Palette.ink.withValues(alpha: 0.65),
-                fontSize: 12,
+                color: Palette.ink.withOpacity(0.65),
+                fontSize: 14,
               ),
             ),
           ],
@@ -788,12 +789,33 @@ class _AdminChatPreview {
     required this.lastMessageAt,
   });
 
-  factory _AdminChatPreview.fromFirestore(
+  /// Si el chat guardó un nombre genérico ("Cliente"), usa el nombre real
+  /// del documento `usuarios/{clientUid}`.
+  static Future<_AdminChatPreview> resolve(
     QueryDocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
+  ) async {
     final d = doc.data();
+    final stored = (d['clientName'] ?? '').toString().trim();
+    if (!UserNameResolver.isGeneric(stored)) {
+      return _AdminChatPreview.fromFirestore(doc, clientName: stored);
+    }
 
-    final clientName = (d['clientName'] ?? 'Cliente').toString();
+    final chatId = (d['chatId'] ?? doc.id).toString();
+    final uid = (d['clientUid'] ?? '').toString().trim().isNotEmpty
+        ? d['clientUid'].toString().trim()
+        : (chatId.startsWith('chat_') ? chatId.substring(5) : '');
+
+    final resolved = await UserNameResolver.byUid(uid) ??
+        UserNameResolver.fromEmail(d['clientEmail']?.toString());
+
+    return _AdminChatPreview.fromFirestore(doc, clientName: resolved);
+  }
+
+  factory _AdminChatPreview.fromFirestore(
+    QueryDocumentSnapshot<Map<String, dynamic>> doc, {
+    String? clientName,
+  }) {
+    final d = doc.data();
     final lastMessageRaw = d['lastMessage'];
     final lastMessageType = (d['lastMessageType'] ?? '').toString();
     final unreadCountSupport = (d['unreadCountSupport'] ?? 0) is int
@@ -816,7 +838,7 @@ class _AdminChatPreview {
 
     return _AdminChatPreview(
       chatId: (d['chatId'] ?? doc.id).toString(),
-      userName: clientName,
+      userName: clientName ?? 'Cliente',
       lastMessage: lastMessage,
       time: _formatChatTime(lastAt),
       unread: unreadCountSupport,
@@ -875,7 +897,7 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalUnread = chats.fold<int>(0, (acc, e) => acc + e.unread);
+    final totalUnread = chats.fold<int>(0, (sum, e) => sum + e.unread);
 
     return Scaffold(
       backgroundColor: Palette.fieldBg,
@@ -889,11 +911,11 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                 color: Palette.white,
                 borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: Palette.button.withValues(alpha: 0.20),
+                  color: Palette.button.withOpacity(0.20),
                 ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
+                    color: Colors.black.withOpacity(0.06),
                     blurRadius: 16,
                     offset: const Offset(0, 6),
                   ),
@@ -903,7 +925,7 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                 children: [
                   CircleAvatar(
                     radius: 20,
-                    backgroundColor: Palette.button.withValues(alpha: 0.14),
+                    backgroundColor: Palette.button.withOpacity(0.14),
                     child: const Icon(
                       Icons.support_agent_rounded,
                       color: Palette.primary,
@@ -920,7 +942,7 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                           style: TextStyle(
                             color: Palette.primary,
                             fontWeight: FontWeight.w800,
-                            fontSize: 16.5,
+                            fontSize: 17.5,
                           ),
                         ),
                         SizedBox(height: 2),
@@ -928,7 +950,7 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                           'Chats de soporte (vista ampliada)',
                           style: TextStyle(
                             color: Palette.ink,
-                            fontSize: 12.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -943,14 +965,14 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: Palette.button.withValues(alpha: 0.14),
+                        color: Palette.button.withOpacity(0.14),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         '$totalUnread sin leer',
                         style: const TextStyle(
                           color: Palette.primary,
-                          fontSize: 11.8,
+                          fontSize: 13.8,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -983,21 +1005,21 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: Palette.white,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Palette.button.withValues(alpha: 0.14)),
+                  border: Border.all(color: Palette.button.withOpacity(0.14)),
                 ),
                 child: Row(
                   children: [
                     Icon(
                       Icons.search_rounded,
-                      color: Palette.ink.withValues(alpha: 0.65),
+                      color: Palette.ink.withOpacity(0.65),
                       size: 22,
                     ),
                     const SizedBox(width: 8),
                     Text(
                       'Buscar chats (UI)',
                       style: TextStyle(
-                        color: Palette.ink.withValues(alpha: 0.65),
-                        fontSize: 14,
+                        color: Palette.ink.withOpacity(0.65),
+                        fontSize: 15.5,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -1013,7 +1035,7 @@ class _AdminSoporteFullPageInline extends StatelessWidget {
                   color: Palette.white,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
-                    color: Palette.button.withValues(alpha: 0.14),
+                    color: Palette.button.withOpacity(0.14),
                   ),
                 ),
                 child: chats.isEmpty

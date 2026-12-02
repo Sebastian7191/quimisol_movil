@@ -1,3 +1,5 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:quimisol_movil/core/constants/pedido_estado.dart';
@@ -108,6 +110,20 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
   bool get _esEfectivo =>
       widget.pedido.tipoPago.trim().toLowerCase().contains('efect');
 
+  // Se basa en el estado guardado, no en el editado: un pedido entregado
+  // queda bloqueado aunque se cambie el dropdown.
+  bool get _yaEntregado =>
+      normalizeEstado(widget.pedido.estado) == kEstadoEntregado;
+
+  // Un pedido cancelado (por el cliente o por pago vencido) también queda
+  // cerrado: no se puede reabrir ni cambiar su pago desde el admin.
+  bool get _yaCancelado =>
+      normalizeEstado(widget.pedido.estado) == kEstadoCancelado;
+
+  bool get _soloLectura => _yaEntregado || _yaCancelado;
+
+  bool get _locked => _saving || _soloLectura;
+
   @override
   void initState() {
     super.initState();
@@ -124,8 +140,12 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
     _motivoRechazoCtrl = TextEditingController(
       text: widget.pedido.motivoRechazoPago,
     );
+    // El botón Guardar depende de si hay motivo de rechazo escrito.
+    _motivoRechazoCtrl.addListener(() {
+      if (mounted) setState(() {});
+    });
 
-    if (!_esEfectivo && _estadoPagoEdit == 'rechazado') {
+    if (!_esEfectivo && _estadoPagoEdit == 'rechazado' && !_soloLectura) {
       _estadoEdit = kEstadoPendiente;
     }
   }
@@ -150,103 +170,204 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
     setState(() => _costoEnvioEdit = v < 0 ? 0 : v);
   }
 
-  Future<void> _pickFechaEnvio() async {
-    final now = DateTime.now();
-    final initial = _fechaEnvioEdit ?? now;
+  static const _minAnticipacionEnvio = Duration(minutes: 20);
 
+  DateTime _minFechaEnvio() => DateTime.now().add(_minAnticipacionEnvio);
+
+  String _hhmm(DateTime d) =>
+      '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+
+  void _avisoFechaMinima(DateTime min) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'La fecha de envío debe ser al menos 20 minutos después de la hora '
+          'actual (desde las ${_hhmm(min)}).',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickFechaEnvio() async {
+    final min = _minFechaEnvio();
+    final current = _fechaEnvioEdit;
+    final initial = (current == null || current.isBefore(min)) ? min : current;
+
+    final firstDay = DateTime(min.year, min.month, min.day);
     final date = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 3),
+      firstDate: firstDay,
+      lastDate: DateTime(min.year + 3),
     );
     if (date == null || !mounted) return;
 
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(initial),
-    );
-    if (!mounted) return;
+    DateTime conHora(TimeOfDay t) =>
+        DateTime(date.year, date.month, date.day, t.hour, t.minute);
 
-    setState(() {
-      _fechaEnvioEdit = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time?.hour ?? initial.hour,
-        time?.minute ?? initial.minute,
+    // showTimePicker no permite deshabilitar "Aceptar", así que el mínimo se
+    // muestra en el encabezado y, si eligen una hora inválida, se reabre.
+    var initialTime = TimeOfDay.fromDateTime(initial);
+    var error = false;
+    while (true) {
+      final minNow = _minFechaEnvio();
+      final esMismoDia = DateUtils.isSameDay(date, minNow);
+
+      final time = await showTimePicker(
+        context: context,
+        initialTime: initialTime,
+        helpText: !esMismoDia
+            ? 'Hora de envío'
+            : error
+                ? 'Hora inválida · elige desde las ${_hhmm(minNow)}'
+                : 'Hora de envío · desde las ${_hhmm(minNow)}',
+        builder: (ctx, child) {
+          if (!error || !esMismoDia) return child!;
+          final theme = Theme.of(ctx);
+          return Theme(
+            data: theme.copyWith(
+              timePickerTheme: theme.timePickerTheme.copyWith(
+                helpTextStyle: theme.textTheme.labelLarge?.copyWith(
+                  color: Palette.statsDanger,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            child: child!,
+          );
+        },
       );
-    });
+      if (time == null || !mounted) return;
+
+      final picked = conHora(time);
+      final minCheck = _minFechaEnvio();
+      if (!picked.isBefore(minCheck)) {
+        setState(() => _fechaEnvioEdit = picked);
+        return;
+      }
+      error = true;
+      initialTime = TimeOfDay.fromDateTime(minCheck);
+    }
+  }
+
+  /* ── Reglas de coherencia entre estado, fecha, repartidor y pago ──
+     · Pendiente: nada obligatorio (se puede revisar/confirmar el pago antes).
+     · Aceptado / En camino: fecha de envío + repartidor y, si es QR, pago Pagado.
+     · Cancelado: nada obligatorio.
+     · Pago QR rechazado: requiere motivo (y fuerza el estado a Pendiente). */
+
+  bool get _esQr => widget.pedido.tipoPago.trim().toLowerCase().contains('qr');
+
+  bool get _requiereAsignacion =>
+      _estadoEdit == kEstadoAceptado || _estadoEdit == kEstadoEnCamino;
+
+  bool get _faltaFecha => _requiereAsignacion && _fechaEnvioEdit == null;
+
+  bool get _faltaRepartidor =>
+      _requiereAsignacion &&
+      (_repartidorUidEdit == null || _repartidorUidEdit!.isEmpty);
+
+  bool get _faltaPagoQr =>
+      _esQr && _requiereAsignacion && _estadoPagoEdit != 'pagado';
+
+  bool get _faltaMotivoRechazo =>
+      !_esEfectivo &&
+      _estadoPagoEdit == 'rechazado' &&
+      _motivoRechazoCtrl.text.trim().isEmpty;
+
+  /// Qué falta, en el orden en que conviene resolverlo.
+  List<String> get _faltantes => [
+        if (_faltaPagoQr) 'pago QR en Pagado',
+        if (_faltaFecha) 'fecha de envío',
+        if (_faltaRepartidor) 'repartidor',
+      ];
+
+  bool get _bloqueadoGuardar =>
+      _faltantes.isNotEmpty || _faltaMotivoRechazo;
+
+  String _unir(List<String> xs) => xs.length <= 1
+      ? xs.join()
+      : '${xs.sublist(0, xs.length - 1).join(', ')} y ${xs.last}';
+
+  /// Mensaje en rojo cuando no se puede guardar.
+  String? get _avisoGuardar {
+    if (_faltaMotivoRechazo) {
+      return 'Escribe el motivo del rechazo del pago para poder guardar.';
+    }
+    final f = _faltantes;
+    if (f.isEmpty) return null;
+    final accion = _estadoEdit == kEstadoAceptado ? 'aceptar' : 'guardar';
+    return 'Para $accion el pedido falta: ${_unir(f)}.';
+  }
+
+  /// Texto de ayuda cuando sí se puede guardar.
+  String get _ayudaGuardar {
+    if (_estadoEdit == kEstadoCancelado) return 'El pedido se guardará como cancelado.';
+    if (_estadoEdit == kEstadoPendiente) {
+      final pasos = [
+        if (_esQr && _estadoPagoEdit != 'pagado') 'confirmar el pago QR',
+        if (_fechaEnvioEdit == null) 'asignar fecha de envío',
+        if (_repartidorUidEdit == null || _repartidorUidEdit!.isEmpty)
+          'asignar repartidor',
+      ];
+      return pasos.isEmpty
+          ? 'Listo: ya puedes cambiar el estado a Aceptado.'
+          : 'Para aceptarlo: ${_unir(pasos)}.';
+    }
+    return 'Todo en orden para guardar.';
   }
 
   Future<void> _saveChanges() async {
+    if (_soloLectura || _bloqueadoGuardar) return;
     _applyCostoFromText();
 
-    if (!_esEfectivo &&
-        _estadoPagoEdit == 'rechazado' &&
-        _motivoRechazoCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Debes escribir el motivo del rechazo del pago.'),
-        ),
-      );
+    // Solo se valida si la fecha fue cambiada; una fecha ya guardada que
+    // quedó en el pasado no debe bloquear otros cambios (p. ej. cancelar).
+    final fecha = _fechaEnvioEdit;
+    final min = _minFechaEnvio();
+    if (fecha != null &&
+        fecha != widget.pedido.fechaEnvio &&
+        fecha.isBefore(min)) {
+      _avisoFechaMinima(min);
       return;
     }
 
     setState(() => _saving = true);
 
-    // Repartidor ocupado a esa hora (p. ej. se cambió la fecha después de
-    // asignarlo): se pide confirmación antes de guardar.
-    final rep = _repartidorUidEdit;
-    final fecha = _fechaEnvioEdit;
-    final cambioAsignacion =
-        rep != widget.pedido.repartidorUid ||
-        fecha != widget.pedido.fechaEnvio;
-    if (rep != null && fecha != null && cambioAsignacion) {
-      List<PedidoOcupado> choques = const [];
+    // Revalida al guardar: otro pedido pudo asignarse mientras tanto, o la
+    // fecha cambió después de elegir al repartidor.
+    final uid = _repartidorUidEdit;
+    if (fecha != null &&
+        uid != null &&
+        uid.isNotEmpty &&
+        _estadoEdit != kEstadoCancelado) {
       try {
-        final ocupados = await widget.controller.fetchOcupados(
-          fecha: fecha,
-          excluirPedidoId: widget.pedido.id,
+        final ocupados = await widget.controller.fetchRepartidoresOcupados(
+          fechaEnvio: fecha,
+          excludePedidoId: widget.pedido.id,
         );
-        choques = ocupados[rep] ?? const [];
-      } catch (_) {
-        // Si no se puede verificar, no se bloquea el guardado.
-      }
-      if (!mounted) return;
-
-      if (choques.isNotEmpty) {
-        final detalle = choques
-            .map(
-              (c) =>
-                  '${c.codigo.isEmpty ? '' : '#${c.codigo} '}(${c.horaTexto(fecha)})',
-            )
-            .join(', ');
-        final seguir = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('Repartidor ocupado'),
-            content: Text(
-              '${_repartidorNombreEdit ?? 'Este repartidor'} ya tiene otro '
-              'pedido a esa hora: $detalle.\n\n¿Quieres asignarlo de todos modos?',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cambiar'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Asignar igual'),
-              ),
-            ],
-          ),
-        );
-        if (!mounted) return;
-        if (seguir != true) {
+        final ocupadoEn = ocupados[uid];
+        if (ocupadoEn != null) {
+          if (!mounted) return;
           setState(() => _saving = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: Palette.statsDanger,
+              content: Text(
+                'El repartidor ya tiene otro pedido a las ${_hhmm(ocupadoEn)}. '
+                'Elige otro repartidor o cambia la fecha.',
+              ),
+            ),
+          );
           return;
         }
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No se pudo verificar al repartidor: $e')),
+        );
+        return;
       }
     }
 
@@ -291,7 +412,7 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
         Header(
           codigo: pedido.codigo,
           estado: normalizeEstado(
-            (!_esEfectivo && _estadoPagoEdit == 'rechazado')
+            (!_esEfectivo && _estadoPagoEdit == 'rechazado' && !_soloLectura)
                 ? kEstadoPendiente
                 : pedido.estado,
           ),
@@ -347,21 +468,22 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
                   title: 'Gestión',
                   icon: Icons.tune_rounded,
                   child: _GestionSection(
+                    readOnly: _soloLectura,
                     pedido: pedido,
                     estadoEdit: _estadoEdit,
                     onEstadoChanged:
-                        (_saving ||
+                        (_locked ||
                             (!_esEfectivo && _estadoPagoEdit == 'rechazado'))
                         ? null
                         : (v) => setState(() => _estadoEdit = v),
                     fechaEnvioEdit: _fechaEnvioEdit,
-                    onPickFecha: _saving ? null : _pickFechaEnvio,
+                    onPickFecha: _locked ? null : _pickFechaEnvio,
                     costoCtrl: _costoCtrl,
                     costoEnvioEdit: _costoEnvioEdit,
-                    onCostoChanged: _saving ? null : (_) => _applyCostoFromText(),
+                    onCostoChanged: _locked ? null : (_) => _applyCostoFromText(),
                     repartidorUidEdit: _repartidorUidEdit,
                     repartidorNombreEdit: _repartidorNombreEdit,
-                    onRepartidorChanged: _saving
+                    onRepartidorChanged: _locked
                         ? null
                         : (uid, nombre) {
                             setState(() {
@@ -377,10 +499,11 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
                   title: 'Pago',
                   icon: Icons.payments_rounded,
                   child: _PagoInfoWidget(
+                    readOnly: _soloLectura,
                     pedido: pedido,
                     estadoPagoEdit: _estadoPagoEdit,
                     motivoRechazoCtrl: _motivoRechazoCtrl,
-                    onEstadoPagoChanged: _saving || _esEfectivo
+                    onEstadoPagoChanged: _locked || _esEfectivo
                         ? null
                         : (v) {
                             setState(() {
@@ -417,7 +540,7 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
                       style: const TextStyle(
                         color: Palette.ink,
                         fontWeight: FontWeight.w900,
-                        fontSize: 12,
+                        fontSize: 14,
                       ),
                     ),
                   ),
@@ -451,8 +574,14 @@ class _PedidoDetalleFormState extends State<_PedidoDetalleForm> {
         ),
         Footer(
           isSaving: _saving,
+          readOnly: _soloLectura,
+          readOnlyText: _yaCancelado
+              ? 'Este pedido fue cancelado y no puede modificarse.'
+              : null,
+          aviso: _avisoGuardar,
+          ayuda: _ayudaGuardar,
           onClose: _saving ? null : () => Navigator.pop(context),
-          onSave: _saving ? null : _saveChanges,
+          onSave: (_locked || _bloqueadoGuardar) ? null : _saveChanges,
         ),
       ],
     );
@@ -532,8 +661,10 @@ class _GestionSection extends StatelessWidget {
     required this.repartidorNombreEdit,
     required this.onRepartidorChanged,
     required this.controller,
+    this.readOnly = false,
   });
 
+  final bool readOnly;
   final PedidoDetalleData pedido;
   final String estadoEdit;
   final ValueChanged<String>? onEstadoChanged;
@@ -549,6 +680,24 @@ class _GestionSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (readOnly) {
+      final repartidor = (repartidorNombreEdit ?? '').trim();
+      return _KeyValueList(
+        rows: [
+          _KV('Estado', normalizeEstado(pedido.estado), isStrong: true),
+          _KV(
+            'Fecha envío',
+            fechaEnvioEdit == null
+                ? '—'
+                : DateFormat('dd/MM/yyyy HH:mm', 'es_BO')
+                    .format(fechaEnvioEdit!),
+          ),
+          _KV('Costo envío', _money(costoEnvioEdit ?? pedido.costoEnvio)),
+          _KV('Repartidor', repartidor.isEmpty ? '—' : repartidor),
+        ],
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, c) {
         final isMobile = c.maxWidth < 640;
@@ -664,7 +813,7 @@ class _GestionFieldBlock extends StatelessWidget {
           style: TextStyle(
             color: Palette.ink.withValues(alpha: 0.72),
             fontWeight: FontWeight.w900,
-            fontSize: 12.5,
+            fontSize: 14,
           ),
         ),
         const SizedBox(height: 8),
@@ -680,8 +829,10 @@ class _PagoInfoWidget extends StatelessWidget {
     required this.estadoPagoEdit,
     required this.motivoRechazoCtrl,
     required this.onEstadoPagoChanged,
+    this.readOnly = false,
   });
 
+  final bool readOnly;
   final PedidoDetalleData pedido;
   final String estadoPagoEdit;
   final TextEditingController motivoRechazoCtrl;
@@ -697,6 +848,11 @@ class _PagoInfoWidget extends StatelessWidget {
 
   String _estadoPagoLabel(String v) {
     final s = v.trim().toLowerCase();
+    // Pedido cancelado sin pago confirmado: ya no se espera ningún pago.
+    if (normalizeEstado(pedido.estado) == kEstadoCancelado &&
+        !s.contains('pag')) {
+      return s.contains('rech') ? 'Anulado (rechazado)' : 'Anulado';
+    }
     if (s.isEmpty) return 'Pendiente';
     if (s.contains('rech')) return 'Rechazado';
     if (s.contains('pag')) return 'Pagado';
@@ -744,17 +900,21 @@ class _PagoInfoWidget extends StatelessWidget {
         _KeyValueList(
           rows: [
             _KV('Tipo de pago', _tipoPagoLabel(pedido.tipoPago), isStrong: true),
+            if (readOnly)
+              _KV('Estado pago', _estadoPagoLabel(pedido.estadoPago)),
           ],
         ),
-        const SizedBox(height: 10),
-        EditRow(
-          label: 'Estado pago',
-          child: _EstadoPagoDropdown(
-            value: estadoPagoEdit,
-            onChanged: onEstadoPagoChanged,
+        if (!readOnly) ...[
+          const SizedBox(height: 10),
+          EditRow(
+            label: 'Estado pago',
+            child: _EstadoPagoDropdown(
+              value: estadoPagoEdit,
+              onChanged: onEstadoPagoChanged,
+            ),
           ),
-        ),
-        if (estadoPagoEdit == 'rechazado') ...[
+        ],
+        if (!readOnly && estadoPagoEdit == 'rechazado') ...[
           const SizedBox(height: 12),
           EditRow(
             label: 'Motivo rechazo',
@@ -825,7 +985,7 @@ class _ComprobanteWidget extends StatelessWidget {
           onTap: () {
             showDialog(
               context: context,
-              barrierColor: Colors.black.withValues(alpha: 0.9),
+              barrierColor: Colors.black.withOpacity(0.9),
               builder: (_) => _ComprobanteZoomDialog(
                 imageUrl: comprobanteUrl,
                 title: comprobanteNombre,
@@ -868,7 +1028,7 @@ class _ComprobanteWidget extends StatelessWidget {
           'Toca la imagen para verla completa.',
           style: TextStyle(
             color: Palette.ink.withValues(alpha: 0.62),
-            fontSize: 12,
+            fontSize: 14,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -896,7 +1056,7 @@ class _ComprobanteZoomDialog extends StatelessWidget {
           Container(
             width: double.infinity,
             height: double.infinity,
-            color: Colors.black.withValues(alpha: 0.92),
+            color: Colors.black.withOpacity(0.92),
             child: Column(
               children: [
                 const SizedBox(height: 16),
@@ -912,7 +1072,7 @@ class _ComprobanteZoomDialog extends StatelessWidget {
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
-                            fontSize: 16,
+                            fontSize: 17.5,
                           ),
                         ),
                       ),
@@ -960,7 +1120,7 @@ class _ComprobanteZoomDialog extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white70,
-                      fontSize: 12.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -1038,11 +1198,12 @@ class _EstadoDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // "En camino" y "Entregado" los asigna el repartidor; solo se muestran
+    // si el pedido ya está en ese estado, para no sobrescribirlo al guardar.
     final options = [
       kEstadoPendiente,
       kEstadoAceptado,
-      kEstadoEnCamino,
-      kEstadoEntregado,
+      if (value == kEstadoEnCamino || value == kEstadoEntregado) value,
       kEstadoCancelado,
     ];
 
@@ -1210,7 +1371,7 @@ class _CostoEnvioField extends StatelessWidget {
               style: TextStyle(
                 color: Palette.ink.withValues(alpha: 0.85),
                 fontWeight: FontWeight.w900,
-                fontSize: 12.5,
+                fontSize: 14,
               ),
             ),
           ),
@@ -1244,7 +1405,7 @@ class _ItemTile extends StatelessWidget {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _Thumb(url: item.imageUrl),
+                    _Thumb(url: item.imageUrl, productId: item.productId),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -1257,7 +1418,7 @@ class _ItemTile extends StatelessWidget {
                             style: const TextStyle(
                               color: Palette.ink,
                               fontWeight: FontWeight.w900,
-                              fontSize: 13.4,
+                              fontSize: 14.9,
                               height: 1.2,
                             ),
                           ),
@@ -1298,7 +1459,7 @@ class _ItemTile extends StatelessWidget {
                       style: const TextStyle(
                         color: Palette.ink,
                         fontWeight: FontWeight.w900,
-                        fontSize: 12.5,
+                        fontSize: 14,
                       ),
                     ),
                   ),
@@ -1317,7 +1478,7 @@ class _ItemTile extends StatelessWidget {
           padding: const EdgeInsets.all(10),
           child: Row(
             children: [
-              _Thumb(url: item.imageUrl),
+              _Thumb(url: item.imageUrl, productId: item.productId),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
@@ -1330,7 +1491,7 @@ class _ItemTile extends StatelessWidget {
                       style: const TextStyle(
                         color: Palette.ink,
                         fontWeight: FontWeight.w900,
-                        fontSize: 13.2,
+                        fontSize: 14.7,
                         height: 1.15,
                       ),
                     ),
@@ -1367,7 +1528,7 @@ class _ItemTile extends StatelessWidget {
                   style: const TextStyle(
                     color: Palette.ink,
                     fontWeight: FontWeight.w900,
-                    fontSize: 12.5,
+                    fontSize: 14,
                   ),
                 ),
               ),
@@ -1379,12 +1540,95 @@ class _ItemTile extends StatelessWidget {
   }
 }
 
-class _Thumb extends StatelessWidget {
-  const _Thumb({required this.url});
+class _Thumb extends StatefulWidget {
+  const _Thumb({required this.url, required this.productId});
   final String url;
+  final String productId;
+
+  @override
+  State<_Thumb> createState() => _ThumbState();
+}
+
+class _ThumbState extends State<_Thumb> {
+  // Cache compartido: productId -> imagen actual del producto
+  static final Map<String, Future<String>> _cache = {};
+
+  // La URL guardada en el pedido puede quedar vieja si se cambió la imagen
+  // del producto; en ese caso se usa la imagen actual de `productos`.
+  bool _useFallback = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _useFallback = widget.url.trim().isEmpty;
+  }
+
+  Future<String> _currentProductImage() {
+    final id = widget.productId.trim();
+    if (id.isEmpty) return Future.value('');
+    return _cache.putIfAbsent(id, () async {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('productos')
+            .doc(id)
+            .get();
+        final data = doc.data() ?? {};
+        return (data['imagenUrl'] ?? data['imageUrl'] ?? data['imagen'] ?? '')
+            .toString()
+            .trim();
+      } catch (_) {
+        _cache.remove(id);
+        return '';
+      }
+    });
+  }
+
+  Widget _icon(IconData icon) =>
+      Icon(icon, color: Palette.primary.withValues(alpha: 0.6));
+
+  Widget _network(String url, {required VoidCallback? onError}) {
+    return Image.network(
+      url,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) {
+        if (onError != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => onError());
+        }
+        return _icon(Icons.broken_image_rounded);
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final Widget content;
+    if (!_useFallback) {
+      content = _network(
+        widget.url.trim(),
+        onError: () {
+          if (mounted && !_useFallback) setState(() => _useFallback = true);
+        },
+      );
+    } else {
+      content = FutureBuilder<String>(
+        future: _currentProductImage(),
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(
+              child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            );
+          }
+          final url = snap.data ?? '';
+          if (url.isEmpty) return _icon(Icons.image_not_supported_rounded);
+          return _network(url, onError: null);
+        },
+      );
+    }
+
     return Container(
       width: 56,
       height: 56,
@@ -1395,21 +1639,7 @@ class _Thumb extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(16),
-        child: url.isEmpty
-            ? Icon(
-                Icons.image_not_supported_rounded,
-                color: Palette.primary.withValues(alpha: 0.6),
-              )
-            : Image.network(
-                url,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) {
-                  return Icon(
-                    Icons.broken_image_rounded,
-                    color: Palette.primary.withValues(alpha: 0.6),
-                  );
-                },
-              ),
+        child: content,
       ),
     );
   }
@@ -1463,7 +1693,7 @@ class _KeyValueList extends StatelessWidget {
                     style: TextStyle(
                       color: Palette.ink.withValues(alpha: 0.62),
                       fontWeight: FontWeight.w900,
-                      fontSize: 12,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -1477,7 +1707,7 @@ class _KeyValueList extends StatelessWidget {
                       fontWeight: rows[i].isStrong
                           ? FontWeight.w900
                           : FontWeight.w800,
-                      fontSize: rows[i].isStrong ? 13.5 : 12.5,
+                      fontSize: rows[i].isStrong ? 15 : 14,
                     ),
                   ),
                 ),
@@ -1517,7 +1747,7 @@ class _Pill extends StatelessWidget {
             style: TextStyle(
               color: Palette.ink.withValues(alpha: 0.72),
               fontWeight: FontWeight.w800,
-              fontSize: 11.5,
+              fontSize: 13.5,
             ),
           ),
         ],

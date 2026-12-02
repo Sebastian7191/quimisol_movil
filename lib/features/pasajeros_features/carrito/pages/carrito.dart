@@ -481,8 +481,9 @@ class _CarritoPageState extends State<CarritoPage> {
                       const SizedBox(height: 10),
                       _SummaryRow(
                         left: 'Envío',
-                        right: 'Gratis',
-                        rightColor: primary,
+                        // El costo lo define la entrega: no es gratis.
+                        right: 'Pendiente',
+                        rightColor: ink,
                       ),
 
                       const SizedBox(height: 18),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 
 class Formulario3Parte2 extends StatelessWidget {
@@ -48,12 +48,40 @@ class Formulario3Parte2 extends StatelessWidget {
             _Field(
               controller: fechaRecepcionCtrl,
               label: 'Fecha de recepción',
+              readOnly: true,
+              suffixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: DateTime.now(),
+                  firstDate: DateTime.now(),
+                  lastDate: DateTime(2100),
+                );
+                if (picked != null) {
+                  fechaRecepcionCtrl.text =
+                      '${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}';
+                }
+              },
               validator: validarFecha,
             ),
             const SizedBox(height: 12),
             _Field(
               controller: fechaEntregaCtrl,
               label: 'Fecha de entrega',
+              readOnly: true,
+              suffixIcon: const Icon(Icons.calendar_today_rounded, size: 18),
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: DateTime.now(),
+                  firstDate: DateTime.now(),
+                  lastDate: DateTime(2100),
+                );
+                if (picked != null) {
+                  fechaEntregaCtrl.text =
+                      '${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}';
+                }
+              },
               validator: validarFecha,
             ),
           ] else ...[
@@ -89,6 +117,21 @@ class Formulario3Parte2 extends StatelessWidget {
                   child: _Field(
                     controller: fechaRecepcionCtrl,
                     label: 'Fecha de recepción',
+                    readOnly: true,
+                    suffixIcon:
+                        const Icon(Icons.calendar_today_rounded, size: 18),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.now(),
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime(2100),
+                      );
+                      if (picked != null) {
+                        fechaRecepcionCtrl.text =
+                            '${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}';
+                      }
+                    },
                     validator: validarFecha,
                   ),
                 ),
@@ -101,6 +144,21 @@ class Formulario3Parte2 extends StatelessWidget {
                   child: _Field(
                     controller: fechaEntregaCtrl,
                     label: 'Fecha de entrega',
+                    readOnly: true,
+                    suffixIcon:
+                        const Icon(Icons.calendar_today_rounded, size: 18),
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.now(),
+                        firstDate: DateTime.now(),
+                        lastDate: DateTime(2100),
+                      );
+                      if (picked != null) {
+                        fechaEntregaCtrl.text =
+                            '${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}';
+                      }
+                    },
                     validator: validarFecha,
                   ),
                 ),
@@ -151,7 +209,7 @@ class _SectionCard extends StatelessWidget {
           Text(
             title,
             style: const TextStyle(
-              fontSize: 16,
+              fontSize: 24,
               fontWeight: FontWeight.w800,
               color: Colors.black87,
             ),
@@ -168,11 +226,21 @@ class _Field extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final String? Function(String?)? validator;
+  final int maxLines;
+  final TextInputType? keyboardType;
+  final VoidCallback? onTap;
+  final bool readOnly;
+  final Widget? suffixIcon;
 
   const _Field({
     required this.controller,
     required this.label,
     this.validator,
+    this.maxLines = 1,
+    this.keyboardType,
+    this.onTap,
+    this.readOnly = false,
+    this.suffixIcon,
   });
 
   @override
@@ -180,8 +248,13 @@ class _Field extends StatelessWidget {
     return TextFormField(
       controller: controller,
       validator: validator,
+      maxLines: maxLines,
+      keyboardType: keyboardType,
+      readOnly: readOnly,
+      onTap: onTap,
       decoration: InputDecoration(
         labelText: label,
+        suffixIcon: suffixIcon,
         filled: true,
         fillColor: Palette.fieldBg,
         border: OutlineInputBorder(

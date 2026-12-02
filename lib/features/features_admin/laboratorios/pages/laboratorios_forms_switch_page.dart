@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:quimisol_movil/core/theme/palette.dart';
 
 import 'package:quimisol_movil/features/features_admin/laboratorios/pages/laboratorios_form1.dart';
@@ -142,17 +142,17 @@ class _FormsSwitchBar extends StatelessWidget {
       child: Row(
         children: [
           _SwitchItem(
-            label: 'Formulario \n Solicitud',
+            label: 'Formulario Solicitud',
             isSelected: currentIndex == 0,
             onTap: () => onChanged(0),
           ),
           _SwitchItem(
-            label: 'Formulario \n Recepción',
+            label: 'Formulario Recepción',
             isSelected: currentIndex == 1,
             onTap: () => onChanged(1),
           ),
           _SwitchItem(
-            label: 'Formulario \n Ensayo',
+            label: 'Formulario Ensayo',
             isSelected: currentIndex == 2,
             onTap: () => onChanged(2),
           ),
@@ -196,7 +196,7 @@ class _SwitchItem extends StatelessWidget {
                   style: TextStyle(
                     color: isSelected ? Colors.white : Colors.black87,
                     fontWeight: FontWeight.w700,
-                    fontSize: 14,
+                    fontSize: 22,
                   ),
                 ),
               ),
